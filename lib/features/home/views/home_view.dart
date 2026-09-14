@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_arzsuite/features/activities/providers/family_agenda_provider.dart';
 import 'package:app_arzsuite/core/providers/api_client_notifier.dart';
 import 'package:app_arzsuite/features/activities/models/family_agenda_item.dart';
+import 'package:app_arzsuite/features/events/providers/events_provider.dart';
 import 'package:app_arzsuite/features/tournaments/views/tournaments_dashboard_view.dart';
 import 'package:app_arzsuite/features/tournaments/providers/tournaments_provider.dart';
 import 'package:app_arzsuite/features/tournaments/widgets/premium_tournament_card.dart';
@@ -22,9 +23,41 @@ import 'package:app_arzsuite/core/providers/auth_provider.dart';
 import 'package:app_arzsuite/core/widgets/toast_alerts.dart';
 import 'package:app_arzsuite/features/profile/providers/profile_provider.dart';
 import 'package:table_calendar/table_calendar.dart';
+import 'package:app_arzsuite/features/events/widgets/events_carousel.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'dart:convert';
+import 'package:app_arzsuite/core/network/api_endpoints.dart';
 
 class HomeView extends ConsumerWidget {
   const HomeView({super.key});
+
+  ImageProvider? _getProfileImage(String? pictureData) {
+    if (pictureData == null || pictureData.isEmpty) return null;
+
+    if (pictureData.startsWith('http')) {
+      final uri = Uri.parse(pictureData);
+      final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
+      final newUri = uri
+          .replace(queryParameters: {...uri.queryParameters, 't': timestamp});
+      return NetworkImage(newUri.toString());
+    } else if (pictureData.startsWith('/') && pictureData.length < 1000) {
+      final domain = ApiEndpoints.baseUrlCakePHP.replaceAll('/api/', '');
+      final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
+      return NetworkImage('$domain$pictureData?t=$timestamp');
+    }
+
+    try {
+      String base64String =
+          pictureData.contains(',') ? pictureData.split(',').last : pictureData;
+      base64String = base64String.replaceAll(RegExp(r'\s+'), '');
+      if (base64String.length % 4 > 0) {
+        base64String += '=' * (4 - base64String.length % 4);
+      }
+      return MemoryImage(base64Decode(base64String));
+    } catch (e) {
+      return null;
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -78,27 +111,223 @@ class HomeView extends ConsumerWidget {
             decoration: BoxDecoration(
               color: Theme.of(context).scaffoldBackgroundColor, // Matches scaffold to blend seamlessly
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.center, // Vertically centered like typical headers
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min, // Keep column compact
-                    children: [
-                      Text(
-                        firstName.isNotEmpty ? 'Hola $firstName' : 'Hola',
-                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: Theme.of(context).colorScheme.onSurface,
-                              letterSpacing: -0.5,
-                            ),
+            child: profileAsync.when(
+              data: (profile) {
+                final String displayName = profile != null 
+                    ? profile.fullname.replaceFirst(RegExp(r'^\d+\s*'), '').split(' ').take(2).join(' ') 
+                    : (firstName.isNotEmpty ? firstName : 'Socio');
+                final imageProvider = profile != null ? _getProfileImage(profile.profilePicture) : null;
+                
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (imageProvider != null)
+                      CircleAvatar(
+                        radius: 28,
+                        backgroundColor: AppTheme.neutral200,
+                        backgroundImage: imageProvider,
+                      )
+                    else
+                      CircleAvatar(
+                        radius: 28,
+                        backgroundColor: AppTheme.neutral200,
+                        child: Text(
+                          firstName.isNotEmpty ? firstName[0].toUpperCase() : 'U',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
                       ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Hola,',
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                                  height: 1.0,
+                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            displayName,
+                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.w900,
+                                  color: Theme.of(context).colorScheme.onSurface,
+                                  letterSpacing: -0.5,
+                                  height: 1.1,
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (profile != null) ...[
+                      const SizedBox(width: 16),
+                      GestureDetector(
+                        onTap: () {
+                          final qrData = 'MEMBER:${profile.entityid}:${profile.id}';
+                          final cleanName = profile.fullname.replaceFirst(RegExp(r'^\d+\s*'), '');
+                          
+                          showDialog(
+                            context: context,
+                            builder: (context) => Dialog(
+                              backgroundColor: Colors.transparent,
+                              insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                alignment: Alignment.center,
+                                children: [
+                                  Hero(
+                                    tag: 'home-qr-hero',
+                                    flightShuttleBuilder: (flightContext, animation, flightDirection, fromHeroContext, toHeroContext) {
+                                      return DefaultTextStyle(
+                                        style: DefaultTextStyle.of(toHeroContext).style,
+                                        child: toHeroContext.widget,
+                                      );
+                                    },
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(24),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(24),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(alpha: 0.2),
+                                              blurRadius: 15,
+                                              offset: const Offset(0, 10),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            QrImageView(
+                                              data: qrData,
+                                              version: QrVersions.auto,
+                                              size: 250.0,
+                                              eyeStyle: const QrEyeStyle(
+                                                eyeShape: QrEyeShape.circle,
+                                                color: Colors.black,
+                                              ),
+                                              dataModuleStyle: const QrDataModuleStyle(
+                                                dataModuleShape: QrDataModuleShape.circle,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 24),
+                                            Text(
+                                              'CARNET DIGITAL',
+                                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                                    fontWeight: FontWeight.bold,
+                                                    letterSpacing: 2,
+                                                    color: AppTheme.neutral500,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              cleanName.toUpperCase(),
+                                              textAlign: TextAlign.center,
+                                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors.black87,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: AppTheme.neutral100,
+                                                borderRadius: BorderRadius.circular(12),
+                                                border: Border.all(color: AppTheme.neutral200),
+                                              ),
+                                              child: Text(
+                                                'Socio: ${profile.entityid}',
+                                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                                      fontWeight: FontWeight.w600,
+                                                      color: AppTheme.neutral700,
+                                                    ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 16),
+                                            const Text(
+                                              'Utiliza este código para identificarte en temas relacionados con tu membresía.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: AppTheme.neutral500,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: -20,
+                                    right: -20,
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: InkWell(
+                                        onTap: () => Navigator.pop(context),
+                                        customBorder: const CircleBorder(),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primaryColor.withValues(alpha: 0.9),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.close_rounded,
+                                              color: Colors.white, size: 24),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                        child: Hero(
+                          tag: 'home-qr-hero',
+                          child: QrImageView(
+                            data: 'MEMBER:${profile.entityid}:${profile.id}',
+                            version: QrVersions.auto,
+                            size: 44.0, // Slightly bigger to compensate for padding removal
+                            eyeStyle: const QrEyeStyle(
+                              eyeShape: QrEyeShape.circle,
+                              color: Colors.black,
+                            ),
+                            dataModuleStyle: const QrDataModuleStyle(
+                              dataModuleShape: QrDataModuleShape.circle,
+                              color: Colors.black,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]
+                  ],
+                );
+              },
+              loading: () => Row(
+                children: [
+                  const CircleAvatar(radius: 28, backgroundColor: AppTheme.neutral200),
+                  const SizedBox(width: 16),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(width: 40, height: 14, color: AppTheme.neutral200),
+                      const SizedBox(height: 8),
+                      Container(width: 120, height: 20, color: AppTheme.neutral200),
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
+              error: (_, __) => Text('Hola $firstName'),
             ),
           ),
           
@@ -337,42 +566,92 @@ class HomeView extends ConsumerWidget {
                         );
                       },
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          
-                          if (currentMember?.hasPermission('dashboard.agenda') ?? false) ...[
-                            const SizedBox(height: 32),
-                            Text(
-                              'AGENDA DEPORTIVA',
-                              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                    color: AppTheme.primaryColor,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 2,
-                                  ),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final eventsAsync = ref.watch(institutionalEventsProvider);
+                        final agendaAsync = ref.watch(familyAgendaProvider);
+
+                        // Evaluamos el estado "cargado" de ambos, si es isLoading o hasError asumimos falso temporalmente
+                        // o delegamos el UI de carga a los widgets internos.
+                        // Para este caso, mostraremos la sección si hay datos o si aún está cargando 
+                        // (para que se vean los skeletons/shimmer dentro de cada widget).
+                        final hasEvents = eventsAsync.maybeWhen(
+                          data: (events) => events.isNotEmpty,
+                          orElse: () => true, // Si carga o error, dejamos que EventsCarousel lo maneje
+                        );
+                        
+                        final hasAgenda = agendaAsync.maybeWhen(
+                          data: (items) => items.isNotEmpty,
+                          orElse: () => true, // Igual con agenda
+                        );
+
+                        final canSeeAgenda = currentMember?.hasPermission('dashboard.agenda') ?? false;
+                        final showAgenda = hasAgenda && canSeeAgenda;
+
+                        if (!hasEvents && !showAgenda && eventsAsync.hasValue && agendaAsync.hasValue) {
+                           // Ambos ya cargaron (hasValue) y ambos están vacíos
+                           return Padding(
+                             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge, vertical: 48),
+                             child: Center(
+                               child: Text(
+                                 'Sin eventos y sin actividades.',
+                                 style: TextStyle(
+                                   color: AppTheme.neutral500, 
+                                   fontStyle: FontStyle.italic,
+                                   fontSize: 16,
+                                 ),
+                               ),
+                             ),
+                           );
+                        }
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (hasEvents) ...[
+                              const SizedBox(height: 32),
+                              const EventsCarousel(),
+                            ],
+                            
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (showAgenda) ...[
+                                    const SizedBox(height: 32),
+                                    Text(
+                                      'AGENDA DEPORTIVA',
+                                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                            color: AppTheme.primaryColor,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 2,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    _AgendaWidget(currentMember: currentMember),
+                                  ],
+                                  
+                                  // TODO: Cambiar a true el flag (&& false) de esta línea para volver a mostrar Mis Torneos
+                                  if ((currentMember?.hasPermission('dashboard.tournaments') ?? false) && false) ...[
+                                    const SizedBox(height: 32),
+                                    Text(
+                                      'MIS TORNEOS',
+                                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                            color: Colors.deepPurple,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 2,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const _TournamentsListWidget(),
+                                  ],
+                                ],
+                              ),
                             ),
-                            const SizedBox(height: 16),
-                            _AgendaWidget(currentMember: currentMember),
                           ],
-                          
-                          // TODO: Cambiar a true el flag (&& false) de esta línea para volver a mostrar Mis Torneos
-                          if ((currentMember?.hasPermission('dashboard.tournaments') ?? false) && false) ...[
-                            const SizedBox(height: 32),
-                            Text(
-                              'MIS TORNEOS',
-                              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                    color: Colors.deepPurple,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 2,
-                                  ),
-                            ),
-                            const SizedBox(height: 16),
-                            const _TournamentsListWidget(),
-                          ],
-                        ],
-                      ),
+                        );
+                      },
                     ),
                 
                 const SizedBox(height: 48),

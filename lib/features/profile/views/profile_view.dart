@@ -1095,7 +1095,6 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                       color: AppTheme.neutral500,
                                     ),
                           ),
-                          const SizedBox(height: 8),
                           Text(
                             cleanName.toUpperCase(),
                             textAlign: TextAlign.center,
@@ -1106,6 +1105,22 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                                   fontWeight: FontWeight.bold,
                                   color: Colors.black87,
                                 ),
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.neutral100,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: AppTheme.neutral200),
+                            ),
+                            child: Text(
+                              'Socio: ${profile.entityid}',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.neutral700,
+                                  ),
+                            ),
                           ),
                           const SizedBox(height: 16),
                           const Text(

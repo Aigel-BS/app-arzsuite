@@ -46,12 +46,12 @@ void main() {
     );
 
     // Step 1: Find the username field and the continue button
-    expect(find.text('Número de Membresía'), findsOneWidget);
+    expect(find.text('Membresía'), findsOneWidget);
     expect(find.text('Continuar y Recibir Código'), findsOneWidget);
     expect(find.text('Código WhatsApp'), findsNothing);
 
     // Enter a username
-    await tester.enterText(find.widgetWithText(TextFormField, 'Número de Membresía'), '123456');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Membresía'), '123456');
 
     // Tap the continue button
     await tester.tap(find.text('Continuar y Recibir Código'));
@@ -59,11 +59,12 @@ void main() {
     await tester.pumpAndSettle(); // Wait for timers
 
     // Step 2: Find the code field and the login button
-    expect(find.text('Número de Membresía'), findsNothing);
+    expect(find.text('Membresía'), findsNothing);
     expect(find.text('Código WhatsApp'), findsOneWidget);
-    expect(find.text('Verificar e Iniciar Sesión'), findsOneWidget);
+    expect(find.text('Iniciar Sesión'), findsOneWidget);
 
     // Check that the user number is displayed
     expect(find.text('123456'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
   });
 }

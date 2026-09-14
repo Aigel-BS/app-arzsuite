@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fl_chart/fl_chart.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/api_client_notifier.dart';
 import '../../../core/widgets/toast_alerts.dart';
@@ -41,6 +42,9 @@ class HealthInfo {
   final String? bloodType;
   final String? allergies;
   final String? conditions;
+  final String? activeMedications;
+  final String? familyHistory;
+  final String? surgicalHistory;
   final String? medicalNotes;
   final String? emergencySocioId;
   final String? emergencyContactName;
@@ -50,6 +54,9 @@ class HealthInfo {
     this.bloodType,
     this.allergies,
     this.conditions,
+    this.activeMedications,
+    this.familyHistory,
+    this.surgicalHistory,
     this.medicalNotes,
     this.emergencySocioId,
     this.emergencyContactName,
@@ -58,13 +65,16 @@ class HealthInfo {
 
   factory HealthInfo.fromJson(Map<String, dynamic> json) {
     return HealthInfo(
-      bloodType: json['blood_type'],
-      allergies: json['allergies'],
-      conditions: json['conditions'],
-      medicalNotes: json['medical_notes'],
+      bloodType: json['blood_type'] as String?,
+      allergies: json['allergies'] as String?,
+      conditions: (json['chronic_conditions'] ?? json['conditions']) as String?,
+      activeMedications: json['active_medications'] as String?,
+      familyHistory: json['family_history'] as String?,
+      surgicalHistory: json['surgical_history'] as String?,
+      medicalNotes: (json['general_notes'] ?? json['medical_notes']) as String?,
       emergencySocioId: json['emergency_socio_id']?.toString(),
-      emergencyContactName: json['emergency_contact_name'],
-      emergencyContactPhone: json['emergency_contact_phone'],
+      emergencyContactName: json['emergency_contact_name'] as String?,
+      emergencyContactPhone: json['emergency_contact_phone'] as String?,
     );
   }
 }
@@ -78,6 +88,11 @@ class MedicalRecord {
   final String? visitReason;
   final String? diagnosis;
   final String? treatmentPlan;
+  final String? padecimientoActual;
+  final String? exploracionFisica;
+  final String? notasEnfermeria;
+  final Map<String, dynamic>? vitals;
+  final List<dynamic>? materiales;
 
   MedicalRecord({
     required this.id,
@@ -88,6 +103,11 @@ class MedicalRecord {
     this.visitReason,
     this.diagnosis,
     this.treatmentPlan,
+    this.padecimientoActual,
+    this.exploracionFisica,
+    this.notasEnfermeria,
+    this.vitals,
+    this.materiales,
   });
 
   factory MedicalRecord.fromJson(Map<String, dynamic> json) {
@@ -100,6 +120,11 @@ class MedicalRecord {
       visitReason: json['visit_reason'],
       diagnosis: json['diagnosis'],
       treatmentPlan: json['treatment_plan'],
+      padecimientoActual: json['padecimiento_actual'],
+      exploracionFisica: json['exploracion_fisica'],
+      notasEnfermeria: json['notas_enfermeria'],
+      vitals: json['vitals'] as Map<String, dynamic>?,
+      materiales: json['materiales'] as List<dynamic>?,
     );
   }
 }
@@ -130,7 +155,51 @@ class FamilyMember {
   }
 }
 
+
+class VitalsData {
+  final String? date;
+  final dynamic temperatura;
+  final dynamic saturacionOxigeno;
+  final dynamic frecuenciaRespiratoria;
+  final dynamic glucosa;
+  final String? tensionArterial;
+  final dynamic frecuenciaCardiaca;
+  final dynamic peso;
+  final dynamic altura;
+  final dynamic imc;
+
+  VitalsData({
+    this.date,
+    this.temperatura,
+    this.saturacionOxigeno,
+    this.frecuenciaRespiratoria,
+    this.glucosa,
+    this.tensionArterial,
+    this.frecuenciaCardiaca,
+    this.peso,
+    this.altura,
+    this.imc,
+  });
+
+  factory VitalsData.fromJson(Map<String, dynamic> json) {
+    return VitalsData(
+      date: json['date']?.toString(),
+      temperatura: json['temperatura'],
+      saturacionOxigeno: json['saturacion_oxigeno'],
+      frecuenciaRespiratoria: json['frecuencia_respiratoria'],
+      glucosa: json['glucosa'],
+      tensionArterial: json['tension_arterial']?.toString(),
+      frecuenciaCardiaca: json['frecuencia_cardiaca'],
+      peso: json['peso'],
+      altura: json['altura'],
+      imc: json['imc'],
+    );
+  }
+}
+
 class HealthData {
+  final VitalsData? vitals;
+  final List<VitalsData> vitalsHistory;
   final HealthInfo? healthInfo;
   final List<MedicalRecord> medicalRecords;
   final List<FamilyMember> familyMembers;
@@ -141,12 +210,16 @@ class HealthData {
     required this.medicalRecords, 
     required this.familyMembers,
     this.canEditMedicalData = false,
+    this.vitals,
+    this.vitalsHistory = const [],
   });
 
   factory HealthData.fromJson(Map<String, dynamic> json) {
     return HealthData(
       healthInfo: json['health_info'] != null ? HealthInfo.fromJson(json['health_info']) : null,
       canEditMedicalData: json['can_edit_medical_data'] == true,
+      vitals: json['vitals'] != null ? VitalsData.fromJson(json['vitals']) : null,
+      vitalsHistory: (json['vitals_history'] as List?)?.map((e) => VitalsData.fromJson(e)).toList() ?? [],
       medicalRecords: (json['medical_records'] as List?)
               ?.map((e) => MedicalRecord.fromJson(e))
               .toList() ??
@@ -200,6 +273,9 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
   final _bloodTypeCtrl = TextEditingController();
   final _allergiesCtrl = TextEditingController();
   final _conditionsCtrl = TextEditingController();
+  final _activeMedicationsCtrl = TextEditingController();
+  final _familyHistoryCtrl = TextEditingController();
+  final _surgicalHistoryCtrl = TextEditingController();
   final _medicalNotesCtrl = TextEditingController();
   final _emergencyNameCtrl = TextEditingController();
   final _emergencyPhoneCtrl = TextEditingController();
@@ -210,11 +286,16 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
   DateTime? _selectedDateFilter;
   
   String? _selectedContactId;
+  
+  // Charts Controller
+  String _chartFilter = '5';
+  DateTime? _chartStartDate;
+  DateTime? _chartEndDate;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -236,6 +317,9 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
        _bloodTypeCtrl.text = info.bloodType ?? '';
        _allergiesCtrl.text = info.allergies ?? '';
        _conditionsCtrl.text = info.conditions ?? '';
+       _activeMedicationsCtrl.text = info.activeMedications ?? '';
+       _familyHistoryCtrl.text = info.familyHistory ?? '';
+       _surgicalHistoryCtrl.text = info.surgicalHistory ?? '';
        _medicalNotesCtrl.text = info.medicalNotes ?? '';
        
        final eName = info.emergencyContactName ?? '';
@@ -282,6 +366,9 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
           'blood_type': _bloodTypeCtrl.text.trim(),
           'allergies': _allergiesCtrl.text.trim(),
           'conditions': _conditionsCtrl.text.trim(),
+          'active_medications': _activeMedicationsCtrl.text.trim(),
+          'family_history': _familyHistoryCtrl.text.trim(),
+          'surgical_history': _surgicalHistoryCtrl.text.trim(),
           'medical_notes': _medicalNotesCtrl.text.trim(),
           'emergency_socio_id': _selectedContactId == 'externo' ? null : _selectedContactId,
           'emergency_contact_name': _emergencyNameCtrl.text.trim(),
@@ -361,6 +448,7 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
                         tabs: const [
                           Tab(child: Align(alignment: Alignment.center, child: Text('Info Médica'))),
                           Tab(child: Align(alignment: Alignment.center, child: Text('Expediente'))),
+                          Tab(child: Align(alignment: Alignment.center, child: Text('Gráficos'))),
                         ],
                       ),
                     ),
@@ -390,8 +478,9 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
                 child: TabBarView(
                   controller: _tabController,
                   children: [
-                    _buildHealthInfoTab(data.healthInfo, data.canEditMedicalData, data.familyMembers),
+                    _buildHealthInfoTab(data.healthInfo, data.canEditMedicalData, data.familyMembers, data.vitals),
                     _buildMedicalRecordsTab(data.medicalRecords),
+                    _buildChartsTab(data.vitalsHistory),
                   ],
                 ),
               ),
@@ -419,14 +508,12 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
   }
 
   // --- TAB: INFO MÉDICA ---
-  Widget _buildHealthInfoTab(HealthInfo? info, bool canEdit, List<FamilyMember> familyMembers) {
+  Widget _buildHealthInfoTab(HealthInfo? info, bool canEdit, List<FamilyMember> familyMembers, VitalsData? vitals) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    // Mejor contraste para la alerta en light mode
     final warningBgColor = isDark ? AppTheme.warningColor.withOpacity(0.1) : const Color(0xFFFFF8EA);
     final warningBorderColor = isDark ? AppTheme.warningColor.withOpacity(0.3) : const Color(0xFFFFE0A3);
-    final warningIconColor = isDark ? AppTheme.warningColor : const Color(0xFFE5A125); // Ocre/Oro más oscuro y legible
-    final warningTextColor = isDark ? AppTheme.warningColor : const Color(0xFFB37300); // Texto aún más oscuro
+    final warningIconColor = isDark ? AppTheme.warningColor : const Color(0xFFE6A23C);
+    final warningTextColor = isDark ? AppTheme.warningColor : const Color(0xFFB88230);
     
     return RefreshIndicator(
       color: AppTheme.primaryColor,
@@ -435,129 +522,250 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
          _isInit = false;
          ref.invalidate(healthProvider);
       },
-      child: ListView(
-        padding: const EdgeInsets.all(AppTheme.spacingLarge),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-           Container(
-             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-             decoration: BoxDecoration(
-               color: warningBgColor,
-               borderRadius: BorderRadius.circular(12),
-               border: Border.all(color: warningBorderColor),
-             ),
-             child: Row(
-               children: [
-                 Icon(Icons.info_outline, color: warningIconColor),
-                 const SizedBox(width: 12),
-                 Expanded(
-                   child: Text(
-                     canEdit 
-                         ? 'Ahora puedes actualizar tu información médica. Los cambios se guardarán directamente.'
-                         : 'Tu información está protegida. Si deseas actualizarla, contacta a la administración para autorizar tu edición.',
-                     style: TextStyle(fontSize: 13, color: warningTextColor, fontWeight: FontWeight.w500),
-                   ),
-                 ),
-               ],
-             ),
-           ),
-           const SizedBox(height: 24),
-           
-           Container(
-             padding: const EdgeInsets.all(20),
-             decoration: BoxDecoration(
-               color: Theme.of(context).colorScheme.surface,
-               borderRadius: BorderRadius.circular(20),
-               border: Border.all(color: AppTheme.neutral200.withOpacity(0.5)),
-             ),
-             child: Column(
-               crossAxisAlignment: CrossAxisAlignment.start,
-               children: [
-                 const Row(
-                   children: [
-                     Icon(Icons.monitor_heart_outlined, color: AppTheme.primaryColor, size: 20),
-                     SizedBox(width: 8),
-                     Text('Datos Médicos', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                   ],
-                 ),
-                 const SizedBox(height: 16),
-                 _buildSensitiveField('Tipo de Sangre', canEdit, controller: _bloodTypeCtrl, icon: Icons.bloodtype_outlined),
-                 const SizedBox(height: 16),
-                 _buildSensitiveField('Alergias', canEdit, controller: _allergiesCtrl, icon: Icons.no_food_outlined),
-                 const SizedBox(height: 16),
-                 _buildSensitiveField('Padecimientos', canEdit, controller: _conditionsCtrl, icon: Icons.sick_outlined),
-                 const SizedBox(height: 16),
-                 _buildSensitiveField('Notas Médicas adicionales', canEdit, controller: _medicalNotesCtrl, icon: Icons.note_alt_outlined),
-               ],
-             ),
-           ),
-           
-           const SizedBox(height: 24),
-           
-           Container(
-             padding: const EdgeInsets.all(20),
-             decoration: BoxDecoration(
-               color: Theme.of(context).colorScheme.surface,
-               borderRadius: BorderRadius.circular(20),
-               border: Border.all(color: AppTheme.neutral200.withOpacity(0.5)),
-             ),
-             child: Column(
-               crossAxisAlignment: CrossAxisAlignment.start,
-               children: [
-                 const Row(
-                   children: [
-                     Icon(Icons.contact_phone_outlined, color: AppTheme.primaryColor, size: 20),
-                     SizedBox(width: 8),
-                     Text('Contacto de Emergencia', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                   ],
-                 ),
-                 const SizedBox(height: 16),
-                 _buildContactTypeDropdown(canEdit, familyMembers),
-                 if (_selectedContactId == 'externo') ...[
-                     const SizedBox(height: 16),
-                     _buildSensitiveField('Nombre del Contacto Externo', canEdit, controller: _emergencyNameCtrl, icon: Icons.person_outline),
-                 ],
-                 const SizedBox(height: 16),
-                 _buildSensitiveField('Teléfono de Emergencia', canEdit, controller: _emergencyPhoneCtrl, icon: Icons.phone_outlined, isPhone: true),
-                 
-                 if (_selectedContactId == 'externo') ...[
-                     const SizedBox(height: 12),
-                     const Row(
-                         crossAxisAlignment: CrossAxisAlignment.start,
-                         children: [
-                             Icon(Icons.info_outline, color: AppTheme.warningColor, size: 16),
-                             SizedBox(width: 8),
-                             Expanded(child: Text('Se recomienda que el contacto de emergencia sea mayor a 18 años.', style: TextStyle(fontSize: 12, color: AppTheme.neutral500))),
-                         ],
-                     ),
-                 ],
-               ],
-             ),
-           ),
-           
-           if (canEdit) ...[
-             const SizedBox(height: 32),
-             SizedBox(
-               width: double.infinity,
-               child: ElevatedButton(
-                 onPressed: _saveHealthInfo,
-                 style: ElevatedButton.styleFrom(
-                   backgroundColor: AppTheme.primaryColor,
-                   foregroundColor: Colors.white,
-                   padding: const EdgeInsets.symmetric(vertical: 14),
-                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                 ),
-                 child: const Text('Guardar Información', style: TextStyle(fontWeight: FontWeight.bold)),
-               ),
-             ),
-           ],
-           const SizedBox(height: 120),
-        ],
-      )
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ALERT
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: warningBgColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: warningBorderColor),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, color: warningIconColor),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Tu información está protegida. Si deseas actualizarla, contacta a la administración para autorizar tu edición.',
+                      style: TextStyle(color: warningTextColor, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // IMPORTANT WIDGETS
+            _buildImportantWidgets(info, vitals, canEdit),
+
+            const SizedBox(height: 24),
+
+            // ADDITIONAL DETAILS
+            _buildAdditionalDetailsList(info, vitals, canEdit),
+
+            const SizedBox(height: 24),
+            
+            // EMERGENCY CONTACT
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppTheme.neutral200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.contact_emergency_outlined, color: Color(0xFFB79A46), size: 20),
+                      SizedBox(width: 8),
+                      Text('Contacto de Emergencia', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  _buildContactTypeDropdown(canEdit, familyMembers),
+                  if (_selectedContactId == 'externo') ...[
+                    const SizedBox(height: 16),
+                    _buildSensitiveField('Nombre del Contacto Externo', canEdit, controller: _emergencyNameCtrl, icon: Icons.person_outline),
+                  ],
+                  const SizedBox(height: 16),
+                  _buildSensitiveField('Teléfono de Emergencia', canEdit, controller: _emergencyPhoneCtrl, icon: Icons.phone_outlined, isPhone: true),
+                ],
+              ),
+            ),
+            
+            if (canEdit) ...[
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _saveHealthInfo,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFB79A46),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Guardar Cambios', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+            const SizedBox(height: 120),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildContactTypeDropdown(bool canEdit, List<FamilyMember> familyMembers) {
+  Widget _buildImportantWidgets(HealthInfo? info, VitalsData? vitals, bool canEdit) {
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: isDark ? const Color(0xFF333333) : AppTheme.neutral200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.health_and_safety_outlined, color: isDark ? Colors.white : AppTheme.neutral900, size: 20),
+                  const SizedBox(width: 8),
+                  Text('Información Vital', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: isDark ? Colors.white : AppTheme.neutral900)),
+                ],
+              ),
+              Text('Última visita: ${vitals?.date ?? '--'}', style: const TextStyle(fontSize: 12, color: AppTheme.neutral500)),
+            ],
+          ),
+          const SizedBox(height: 20),
+          
+          if (canEdit) ...[
+            _buildSensitiveField('Tipo de Sangre', canEdit, controller: _bloodTypeCtrl, icon: Icons.bloodtype_outlined),
+            const SizedBox(height: 20),
+          ],
+          
+          if (!canEdit) ...[
+            Row(
+              children: [
+                Expanded(child: _buildVitalCard('Tipo de Sangre', _bloodTypeCtrl.text.isNotEmpty ? _bloodTypeCtrl.text : '--', '', Icons.bloodtype_rounded, const Color(0xFFFFEBEE), const Color(0xFFD32F2F))),
+                const SizedBox(width: 12),
+                Expanded(child: _buildVitalCard('Frec. Respiratoria', vitals?.frecuenciaRespiratoria != null ? '${vitals!.frecuenciaRespiratoria}' : '--', 'rpm', Icons.air_rounded, const Color(0xFFE8F5E9), const Color(0xFF2E7D32))),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          
+          Row(
+            children: [
+              Expanded(child: _buildVitalCard('Tensión Arterial', vitals?.tensionArterial != null ? vitals!.tensionArterial! : '--', 'mmHg', Icons.monitor_heart_rounded, const Color(0xFFE4F0FB), const Color(0xFF1E88E5))),
+              const SizedBox(width: 12),
+              Expanded(child: _buildVitalCard('Glucosa', vitals?.glucosa != null ? '${vitals!.glucosa}' : '--', 'mg/dL', Icons.science_rounded, const Color(0xFFF1F8E9), const Color(0xFF558B2F))),
+            ],
+          ),
+          const SizedBox(height: 12),
+          
+          Row(
+            children: [
+              Expanded(child: _buildVitalCard('Frec. Cardíaca', vitals?.frecuenciaCardiaca != null ? '${vitals!.frecuenciaCardiaca}' : '--', 'lpm', Icons.favorite_rounded, const Color(0xFFFCE4EC), const Color(0xFFC2185B))),
+              const SizedBox(width: 12),
+              Expanded(child: _buildVitalCard('Saturación O2', vitals?.saturacionOxigeno != null ? '${vitals!.saturacionOxigeno}' : '--', '%', Icons.air_rounded, const Color(0xFFE0F7FA), const Color(0xFF006064))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdditionalDetailsList(HealthInfo? info, VitalsData? vitals, bool canEdit) {
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: isDark ? const Color(0xFF333333) : AppTheme.neutral200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.list_alt_rounded, color: isDark ? Colors.white : AppTheme.neutral900, size: 20),
+              const SizedBox(width: 8),
+              Text('Detalles Adicionales', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: isDark ? Colors.white : AppTheme.neutral900)),
+            ],
+          ),
+          const SizedBox(height: 20),
+          
+          if (canEdit) ...[
+            _buildSensitiveField('Alergias', canEdit, controller: _allergiesCtrl, icon: Icons.no_food_outlined),
+            const SizedBox(height: 16),
+            _buildSensitiveField('Padecimientos crónicos', canEdit, controller: _conditionsCtrl, icon: Icons.sick_outlined),
+            const SizedBox(height: 16),
+            _buildSensitiveField('Medicamentos actuales', canEdit, controller: _activeMedicationsCtrl, icon: Icons.medication_outlined),
+            const SizedBox(height: 16),
+            _buildSensitiveField('Antecedentes familiares', canEdit, controller: _familyHistoryCtrl, icon: Icons.people_outline),
+            const SizedBox(height: 16),
+            _buildSensitiveField('Antecedentes quirúrgicos', canEdit, controller: _surgicalHistoryCtrl, icon: Icons.local_hospital_outlined),
+            const SizedBox(height: 16),
+            _buildSensitiveField('Notas Médicas generales', canEdit, controller: _medicalNotesCtrl, icon: Icons.note_alt_outlined),
+          ] else ...[
+            _buildListDetailItem('Alergias', _allergiesCtrl.text.isNotEmpty ? _allergiesCtrl.text : 'Sin alergias', Icons.no_food_outlined, isDark),
+            const Divider(height: 24, thickness: 1),
+            _buildListDetailItem('Padecimientos crónicos', _conditionsCtrl.text.isNotEmpty ? _conditionsCtrl.text : 'Ninguno registrado', Icons.sick_outlined, isDark),
+            const Divider(height: 24, thickness: 1),
+            _buildListDetailItem('Medicamentos actuales', _activeMedicationsCtrl.text.isNotEmpty ? _activeMedicationsCtrl.text : 'Ninguno registrado', Icons.medication_outlined, isDark),
+            const Divider(height: 24, thickness: 1),
+            _buildListDetailItem('Antecedentes familiares', _familyHistoryCtrl.text.isNotEmpty ? _familyHistoryCtrl.text : 'Ninguno registrado', Icons.people_outline, isDark),
+            const Divider(height: 24, thickness: 1),
+            _buildListDetailItem('Antecedentes quirúrgicos', _surgicalHistoryCtrl.text.isNotEmpty ? _surgicalHistoryCtrl.text : 'Ninguno registrado', Icons.local_hospital_outlined, isDark),
+            const Divider(height: 24, thickness: 1),
+            _buildListDetailItem('Notas Médicas generales', _medicalNotesCtrl.text.isNotEmpty ? _medicalNotesCtrl.text : 'Sin notas adicionales', Icons.note_alt_outlined, isDark),
+            const Divider(height: 24, thickness: 1),
+          ],
+          
+          Row(
+            children: [
+              Expanded(child: _buildListDetailItem('Peso', vitals?.peso != null ? '${vitals!.peso} kg' : '--', Icons.monitor_weight_outlined, isDark)),
+              Container(width: 1, height: 40, color: isDark ? Colors.white24 : AppTheme.neutral200),
+              const SizedBox(width: 16),
+              Expanded(child: _buildListDetailItem('Altura', vitals?.altura != null ? '${vitals!.altura} m' : '--', Icons.height_outlined, isDark)),
+            ],
+          ),
+          const Divider(height: 24, thickness: 1),
+          _buildListDetailItem('IMC (Índice de Masa Corporal)', vitals?.imc != null ? '${vitals!.imc}' : '--', Icons.accessibility_new_outlined, isDark),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListDetailItem(String title, String value, IconData icon, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 22, color: isDark ? Colors.white70 : AppTheme.neutral500),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 13, color: isDark ? Colors.white60 : AppTheme.neutral500, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 2),
+                Text(value, style: TextStyle(fontSize: 15, color: isDark ? Colors.white : AppTheme.neutral900, fontWeight: FontWeight.w400)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+Widget _buildContactTypeDropdown(bool canEdit, List<FamilyMember> familyMembers) {
       final items = <DropdownMenuItem<String>>[];
       
       for (final member in familyMembers) {
@@ -743,6 +951,64 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
     );
   }
 
+
+  Widget _buildVitalCard(String title, String value, String unit, IconData icon, Color bgColor, Color iconColor) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? iconColor.withOpacity(0.15) : bgColor,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: iconColor, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? AppTheme.neutral300 : AppTheme.neutral700,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white : AppTheme.neutral900,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                unit,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppTheme.neutral400 : AppTheme.neutral600,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   // --- TAB: EXPEDIENTE ---
   Widget _buildMedicalRecordsTab(List<MedicalRecord> records) {
     final filtered = records.where((r) {
@@ -883,144 +1149,183 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
     );
   }
 
-  Widget _buildMedicalRecordCard(MedicalRecord record) {
+  void _showMedicalRecordDetails(BuildContext context, MedicalRecord record) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final borderColor = isDark ? Colors.white.withOpacity(0.08) : AppTheme.neutral200;
-    final headerBgColor = isDark ? Colors.white.withOpacity(0.03) : AppTheme.neutral100.withOpacity(0.5);
-    
-    return Container(
-      margin: const EdgeInsets.only(bottom: 20),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: borderColor),
-        boxShadow: isDark ? [] : [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1A1A1A) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // --- Header ---
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: headerBgColor,
-              borderRadius: const BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20)),
-              border: Border(bottom: BorderSide(color: borderColor)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom + 32,
+            top: 12,
+            left: 24,
+            right: 24,
+          ),
+          child: DraggableScrollableSheet(
+            initialChildSize: 0.7,
+            minChildSize: 0.5,
+            maxChildSize: 0.95,
+            expand: false,
+            builder: (_, controller) => ListView(
+              controller: controller,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.primaryColor),
-                    const SizedBox(width: 6),
-                    Text(
-                      record.visitDate ?? 'Sin fecha',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.primaryColor),
-                    ),
-                  ],
-                ),
-                if (record.locationName != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                Center(
+                  child: Container(
+                    width: 48,
+                    height: 5,
+                    margin: const EdgeInsets.only(bottom: 28),
                     decoration: BoxDecoration(
-                      color: isDark ? Colors.white.withOpacity(0.1) : Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: isDark ? null : Border.all(color: AppTheme.neutral200),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.location_on, size: 12, color: isDark ? Colors.white70 : AppTheme.neutral700),
-                        const SizedBox(width: 4),
-                        Text(
-                          record.locationName!,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? Colors.white70 : AppTheme.neutral700),
-                        ),
-                      ],
+                      color: isDark ? Colors.white24 : AppTheme.neutral300,
+                      borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-              ],
-            ),
-          ),
-          
-          // --- Body ---
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Paciente
+                ),
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryColor.withOpacity(0.1),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.person_outline, color: AppTheme.primaryColor, size: 20),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Paciente', style: TextStyle(fontSize: 12, color: AppTheme.neutral500)),
-                          Text(record.patientName ?? 'Paciente', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        ],
+                    Text('Detalle de Consulta', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.5, color: isDark ? Colors.white : const Color(0xFF111827))),
+                    InkWell(
+                      onTap: () => Navigator.pop(context),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white10 : const Color(0xFFF3F4F6),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.close_rounded, size: 20, color: isDark ? Colors.white70 : const Color(0xFF4B5563)),
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 32),
                 
-                if (record.diagnosis != null && record.diagnosis!.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  _buildModernDetailRow(
-                    Icons.health_and_safety_outlined, 
-                    'Diagnóstico Principal', 
-                    record.diagnosis,
-                    valueColor: AppTheme.primaryColor,
-                    valueWeight: FontWeight.w700,
+                // Detailed info sections
+                _buildDetailSection('Fecha y Ubicación', '${record.visitDate ?? 'Sin fecha'}${record.locationName != null ? ' • ${record.locationName}' : ''}', Icons.event_note_rounded, isDark),
+                _buildDetailSection('Médico Atendió', 'Dr. ${record.medicalPersonnel ?? 'No asignado'}', Icons.medical_information_rounded, isDark),
+                _buildDetailSection('Motivo de Consulta', record.visitReason, Icons.chat_bubble_outline_rounded, isDark),
+                _buildDetailSection('Padecimiento Actual', record.padecimientoActual, Icons.sick_outlined, isDark),
+                _buildDetailSection('Exploración Física', record.exploracionFisica, Icons.search_rounded, isDark),
+                _buildDetailSection('Diagnóstico Principal', record.diagnosis, Icons.health_and_safety_rounded, isDark),
+                _buildDetailSection('Plan de Tratamiento', record.treatmentPlan, Icons.healing_rounded, isDark),
+                _buildDetailSection('Notas de Enfermería / Triage', record.notasEnfermeria, Icons.note_alt_outlined, isDark),
+                
+                if (record.vitals != null && record.vitals!.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8, bottom: 16),
+                    child: Text('Signos Vitales / Triage', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF111827))),
+                  ),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: record.vitals!.entries.map((e) {
+                      if (e.value == null || e.value.toString().trim().isEmpty) return const SizedBox.shrink();
+                      String label = e.key.toUpperCase().replaceAll('_', ' ');
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white10 : const Color(0xFFF3F4F6),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE5E7EB)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(label, style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : const Color(0xFF6B7280), fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 2),
+                            Text(e.value.toString(), style: TextStyle(fontSize: 14, color: isDark ? Colors.white : const Color(0xFF1F2937), fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ],
                 
-                const SizedBox(height: 14),
-                _buildModernDetailRow(Icons.chat_bubble_outline, 'Motivo de consulta', record.visitReason),
-                const SizedBox(height: 14),
-                _buildModernDetailRow(Icons.healing_outlined, 'Plan de tratamiento', record.treatmentPlan),
+                if (record.materiales != null && record.materiales!.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 16),
+                    child: Text('Insumos Consumidos', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF111827))),
+                  ),
+                  ...record.materiales!.map((m) {
+                    final matName = m['material'] ?? 'Insumo';
+                    final qty = m['cantidad'] ?? 1;
+                    final obs = m['observaciones'] ?? '';
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white10 : const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE5E7EB)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.medication_liquid_outlined, color: AppTheme.primaryColor, size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('$matName', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: isDark ? Colors.white : const Color(0xFF1F2937))),
+                                if (obs.toString().trim().isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(obs.toString(), style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF6B7280))),
+                                ]
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryColor.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text('x$qty', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.primaryColor)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ],
+                
+                const SizedBox(height: 32),
               ],
             ),
           ),
-          
-          // --- Footer ---
+        );
+      },
+    );
+  }
+
+  Widget _buildDetailSection(String title, String? content, IconData icon, bool isDark) {
+    if (content == null || content.trim().isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 28.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: borderColor)),
+              color: AppTheme.primaryColor.withOpacity(0.08),
+              borderRadius: BorderRadius.circular(16),
             ),
-            child: Row(
+            child: Icon(icon, color: AppTheme.primaryColor, size: 24),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: isDark ? Colors.white10 : AppTheme.neutral200,
-                  child: Icon(Icons.medical_information_outlined, size: 16, color: isDark ? Colors.white70 : AppTheme.neutral700),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Médico Atendió', style: TextStyle(fontSize: 11, color: AppTheme.neutral500, fontWeight: FontWeight.w500)),
-                    Text(record.medicalPersonnel ?? 'No asignado', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  ],
-                ),
+                Text(title, style: TextStyle(fontSize: 13, color: isDark ? Colors.white54 : const Color(0xFF6B7280), fontWeight: FontWeight.w600, letterSpacing: 0.3)),
+                const SizedBox(height: 6),
+                Text(content, style: TextStyle(fontSize: 16, color: isDark ? Colors.white : const Color(0xFF1F2937), height: 1.5, fontWeight: FontWeight.w500)),
               ],
             ),
           ),
@@ -1029,24 +1334,81 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
     );
   }
 
-  Widget _buildModernDetailRow(IconData icon, String label, String? value, {Color? valueColor, FontWeight? valueWeight}) {
-    if (value == null || value.trim().isEmpty) return const SizedBox.shrink();
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 16, color: AppTheme.neutral400),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildMedicalRecordCard(MedicalRecord record) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    
+    final mainTitle = (record.diagnosis != null && record.diagnosis!.isNotEmpty)
+        ? record.diagnosis!
+        : ((record.visitReason != null && record.visitReason!.isNotEmpty)
+            ? record.visitReason!
+            : 'Consulta Médica');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      child: InkWell(
+        onTap: () => _showMedicalRecordDetails(context, record),
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.white.withOpacity(0.03) : const Color(0xFFF9FAFB),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: isDark ? Colors.white.withOpacity(0.05) : Colors.white, width: 2),
+            boxShadow: isDark ? [] : [
+              BoxShadow(
+                color: const Color(0xFF9CA3AF).withOpacity(0.15),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              )
+            ],
+          ),
+          child: Row(
             children: [
-              Text(label, style: const TextStyle(fontSize: 12, color: AppTheme.neutral500, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 4),
-              Text(value, style: TextStyle(fontSize: 14, height: 1.4, color: valueColor, fontWeight: valueWeight)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      mainTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.white : const Color(0xFF111827),
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(Icons.calendar_month_rounded, size: 14, color: isDark ? Colors.white54 : const Color(0xFF6B7280)),
+                        const SizedBox(width: 4),
+                        Text(
+                          record.visitDate ?? 'N/A',
+                          style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : const Color(0xFF4B5563), fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white10 : Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: isDark ? [] : [
+                    BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))
+                  ],
+                ),
+                child: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppTheme.primaryColor),
+              ),
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -1076,5 +1438,396 @@ class _HealthViewState extends ConsumerState<HealthView> with SingleTickerProvid
       ),
     );
   }
-}
 
+  Widget _buildChartsTab(List<VitalsData> history) {
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    
+    if (history.isEmpty) {
+      return Center(
+        child: Text('No hay datos suficientes para graficar.', 
+          style: TextStyle(color: isDark ? Colors.white70 : AppTheme.neutral500)),
+      );
+    }
+    
+    // Apply filter
+    List<VitalsData> filteredHistory = List.from(history);
+    if (_chartFilter == '5') {
+      filteredHistory = history.take(5).toList();
+    } else if (_chartFilter != 'all') {
+      DateTime? startDate;
+      DateTime? endDate;
+      
+      if (_chartFilter == 'custom') {
+        startDate = _chartStartDate;
+        endDate = _chartEndDate;
+      } else {
+        final now = DateTime.now();
+        int days = 30;
+        if (_chartFilter == '3m') days = 90;
+        if (_chartFilter == '6m') days = 180;
+        startDate = now.subtract(Duration(days: days));
+        endDate = now;
+      }
+      
+      if (startDate != null) {
+        filteredHistory = history.where((v) {
+          if (v.date == null) return false;
+          try {
+            DateTime d;
+            if (v.date!.contains('-') && v.date!.split('-')[0].length == 4) {
+               d = DateTime.parse(v.date!);
+            } else {
+               final parts = v.date!.split(' ')[0].split('-');
+               if (parts.length >= 3) {
+                  d = DateTime(int.parse(parts[2]), int.parse(parts[1]), int.parse(parts[0]));
+               } else {
+                  return false;
+               }
+            }
+            // Ignore time for custom filter comparisons
+            final compareDate = DateTime(d.year, d.month, d.day);
+            final sDate = DateTime(startDate!.year, startDate!.month, startDate!.day);
+            
+            if (compareDate.isBefore(sDate)) return false;
+            if (endDate != null) {
+               final eDate = DateTime(endDate!.year, endDate!.month, endDate!.day);
+               if (compareDate.isAfter(eDate)) return false;
+            }
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }).toList();
+      }
+    }
+    
+    if (filteredHistory.isEmpty) {
+        // Fallback if filter leaves no data
+        filteredHistory = history.take(5).toList();
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Evolución de Signos Vitales', 
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppTheme.neutral900)),
+                    const SizedBox(height: 8),
+                    Text('Gráficos basados en tu historial.', 
+                      style: TextStyle(fontSize: 14, color: AppTheme.neutral500)),
+                  ],
+                ),
+              ),
+              Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: isDark ? const Color(0xFF333333) : AppTheme.neutral200),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _chartFilter,
+                    icon: Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppTheme.primaryColor),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: isDark ? Colors.white : AppTheme.neutral900),
+                    dropdownColor: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+                    onChanged: (String? newValue) async {
+                      if (newValue != null) {
+                        if (newValue == 'custom') {
+                          final initialRange = DateTimeRange(
+                            start: _chartStartDate ?? DateTime.now().subtract(const Duration(days: 30)),
+                            end: _chartEndDate ?? DateTime.now(),
+                          );
+                          final picked = await showDateRangePicker(
+                            context: context,
+                            initialDateRange: initialRange,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime.now(),
+                            builder: (context, child) {
+                              return Theme(
+                                data: Theme.of(context).copyWith(
+                                  colorScheme: Theme.of(context).colorScheme.copyWith(
+                                    primary: AppTheme.primaryColor,
+                                    onPrimary: Colors.white,
+                                  ),
+                                ),
+                                child: child!,
+                              );
+                            },
+                          );
+                          if (picked != null) {
+                            setState(() {
+                              _chartFilter = 'custom';
+                              _chartStartDate = picked.start;
+                              _chartEndDate = picked.end;
+                            });
+                          }
+                        } else {
+                          setState(() {
+                            _chartFilter = newValue;
+                          });
+                        }
+                      }
+                    },
+                    items: [
+                      const DropdownMenuItem(value: '5', child: Text('Últimas 5')),
+                      const DropdownMenuItem(value: '1m', child: Text('Último mes')),
+                      const DropdownMenuItem(value: '3m', child: Text('Últimos 3 meses')),
+                      const DropdownMenuItem(value: '6m', child: Text('Últimos 6 meses')),
+                      const DropdownMenuItem(value: 'all', child: Text('Todas')),
+                      DropdownMenuItem(
+                        value: 'custom', 
+                        child: Text(_chartFilter == 'custom' && _chartStartDate != null && _chartEndDate != null 
+                          ? '${_chartStartDate!.day}/${_chartStartDate!.month} - ${_chartEndDate!.day}/${_chartEndDate!.month}' 
+                          : 'Personalizado...')
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          
+          const SizedBox(height: 24),
+          
+          _buildLineChart('Tensión Arterial', 'Variación en mmHg', Icons.monitor_heart_rounded, filteredHistory, isDark, 
+            (v) {
+              if (v.tensionArterial == null) return null;
+              final parts = v.tensionArterial!.split('/');
+              if (parts.isNotEmpty) return double.tryParse(parts[0]);
+              return null;
+            }, const Color(0xFF1E88E5), healthyRange: [90, 120]),
+          const SizedBox(height: 20),
+          
+          _buildLineChart('Glucosa', 'Variación en mg/dL', Icons.science_rounded, filteredHistory, isDark, 
+            (v) => v.glucosa != null ? double.tryParse(v.glucosa.toString()) : null, const Color(0xFF558B2F), healthyRange: [70, 100]),
+          const SizedBox(height: 20),
+          
+          _buildLineChart('Frec. Cardíaca', 'Variación en lpm', Icons.favorite_rounded, filteredHistory, isDark, 
+            (v) => v.frecuenciaCardiaca != null ? double.tryParse(v.frecuenciaCardiaca.toString()) : null, const Color(0xFFC2185B)),
+          const SizedBox(height: 20),
+          
+          _buildLineChart('Frec. Respiratoria', 'Variación en rpm', Icons.air_rounded, filteredHistory, isDark, 
+            (v) => v.frecuenciaRespiratoria != null ? double.tryParse(v.frecuenciaRespiratoria.toString()) : null, const Color(0xFF2E7D32)),
+          const SizedBox(height: 20),
+          
+          _buildLineChart('Saturación O2', 'Variación en %', Icons.air_rounded, filteredHistory, isDark, 
+            (v) => v.saturacionOxigeno != null ? double.tryParse(v.saturacionOxigeno.toString()) : null, const Color(0xFF006064)),
+          const SizedBox(height: 20),
+          
+          _buildLineChart('Peso', 'Variación en kg', Icons.monitor_weight_outlined, filteredHistory, isDark, 
+            (v) => v.peso != null ? double.tryParse(v.peso.toString()) : null, const Color(0xFF455A64), isCurved: true),
+          
+          const SizedBox(height: 120),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLineChart(String title, String subtitle, IconData icon, List<VitalsData> history, bool isDark, double? Function(VitalsData) extractor, Color lineColor, {bool isCurved = true, List<double>? healthyRange}) {
+    // Reverse history to show chronological order left-to-right
+    final chronoHistory = history.reversed.toList();
+    
+    final spots = <FlSpot>[];
+    for (int i = 0; i < chronoHistory.length; i++) {
+      final val = extractor(chronoHistory[i]);
+      if (val != null) {
+        spots.add(FlSpot(i.toDouble(), val));
+      }
+    }
+
+    Widget content;
+    if (spots.isEmpty) {
+      content = Container(
+        height: 180,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: isDark ? Colors.white.withOpacity(0.02) : AppTheme.neutral50,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Center(
+          child: Text('No hay datos', style: TextStyle(color: AppTheme.neutral400)),
+        ),
+      );
+    } else {
+      final barData = LineChartBarData(
+        showingIndicators: spots.isNotEmpty ? [spots.length - 1] : [],
+        spots: spots,
+        isCurved: isCurved,
+        color: lineColor,
+        barWidth: 3,
+        isStrokeCapRound: true,
+        dotData: const FlDotData(show: true),
+        belowBarData: BarAreaData(
+          show: true,
+          color: lineColor.withOpacity(0.15),
+        ),
+      );
+
+      content = SizedBox(
+        height: 180,
+        child: LineChart(
+          LineChartData(
+            lineTouchData: LineTouchData(
+              enabled: false,
+              touchTooltipData: LineTouchTooltipData(
+                getTooltipColor: (touchedSpot) => Colors.transparent,
+                tooltipPadding: const EdgeInsets.all(0),
+                tooltipMargin: 8,
+                getTooltipItems: (touchedSpots) {
+                  return touchedSpots.map((touchedSpot) {
+                    return LineTooltipItem(
+                      touchedSpot.y.toString(),
+                      TextStyle(
+                        color: lineColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        shadows: const [
+                          Shadow(offset: Offset(-1, -1), color: Colors.white),
+                          Shadow(offset: Offset(1, -1), color: Colors.white),
+                          Shadow(offset: Offset(1, 1), color: Colors.white),
+                          Shadow(offset: Offset(-1, 1), color: Colors.white),
+                        ],
+                      ),
+                    );
+                  }).toList();
+                },
+              ),
+            ),
+            gridData: FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              horizontalInterval: 20,
+              getDrawingHorizontalLine: (value) => FlLine(
+                color: isDark ? Colors.white10 : AppTheme.neutral200,
+                strokeWidth: 1,
+              ),
+            ),
+            titlesData: FlTitlesData(
+              show: true,
+              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 22,
+                  interval: 1,
+                  getTitlesWidget: (value, meta) {
+                    if (value != value.toInt().toDouble()) return const SizedBox();
+                    final index = value.toInt();
+                    if (index < 0 || index >= chronoHistory.length) return const SizedBox();
+                    final date = chronoHistory[index].date ?? '';
+                    String shortDate = date;
+                    if (date.length >= 5) {
+                      final parts = date.split('-');
+                      if (parts.length >= 2) {
+                        final day = parts[0];
+                        final monthStr = parts[1];
+                        final months = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+                        final mIdx = int.tryParse(monthStr) ?? 0;
+                        if (mIdx > 0 && mIdx <= 12) {
+                          shortDate = '$day ${months[mIdx]}';
+                        } else {
+                          shortDate = date.substring(0, 5);
+                        }
+                      } else {
+                        shortDate = date.substring(0, 5);
+                      }
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 8.0),
+                      child: Text(shortDate, style: TextStyle(color: isDark ? Colors.white54 : AppTheme.neutral500, fontSize: 10)),
+                    );
+                  },
+                ),
+              ),
+              leftTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 32,
+                  getTitlesWidget: (value, meta) {
+                    return Text(value.toInt().toString(), style: TextStyle(color: isDark ? Colors.white54 : AppTheme.neutral500, fontSize: 10));
+                  },
+                ),
+              ),
+            ),
+            borderData: FlBorderData(show: false),
+            extraLinesData: ExtraLinesData(
+              extraLinesOnTop: false,
+              horizontalLines: healthyRange != null ? [
+                HorizontalLine(
+                  y: healthyRange[0],
+                  color: (isDark ? Colors.white : Colors.black).withOpacity(0.2),
+                  strokeWidth: 1,
+                  dashArray: [4, 4],
+                  label: HorizontalLineLabel(
+                    show: true,
+                    alignment: Alignment.bottomRight,
+                    padding: const EdgeInsets.only(right: 4, bottom: 2),
+                    style: TextStyle(color: (isDark ? Colors.white : Colors.black).withOpacity(0.5), fontSize: 10),
+                    labelResolver: (line) => 'Min',
+                  ),
+                ),
+                HorizontalLine(
+                  y: healthyRange[1],
+                  color: (isDark ? Colors.white : Colors.black).withOpacity(0.2),
+                  strokeWidth: 1,
+                  dashArray: [4, 4],
+                  label: HorizontalLineLabel(
+                    show: true,
+                    alignment: Alignment.topRight,
+                    padding: const EdgeInsets.only(right: 4, top: 2),
+                    style: TextStyle(color: (isDark ? Colors.white : Colors.black).withOpacity(0.5), fontSize: 10),
+                    labelResolver: (line) => 'Max',
+                  ),
+                ),
+              ] : [],
+            ),
+            showingTooltipIndicators: spots.isNotEmpty ? [
+              ShowingTooltipIndicators([
+                LineBarSpot(barData, 0, spots.last),
+              ])
+            ] : [],
+            lineBarsData: [barData],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: isDark ? const Color(0xFF333333) : AppTheme.neutral200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: lineColor, size: 20),
+              const SizedBox(width: 8),
+              Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: isDark ? Colors.white : AppTheme.neutral900)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(subtitle, style: const TextStyle(fontSize: 12, color: AppTheme.neutral500)),
+          const SizedBox(height: 24),
+          content,
+        ],
+      ),
+    );
+  }
+
+}
