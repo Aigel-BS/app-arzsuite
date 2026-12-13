@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_arzsuite/features/events/providers/events_provider.dart';
+import 'package:app_arzsuite/core/network/api_endpoints.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
 import 'package:intl/intl.dart';
 import 'package:app_arzsuite/features/events/models/institutional_event.dart';
@@ -418,11 +419,9 @@ class EventsCarousel extends ConsumerWidget {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              if (event.bannerImageUrl != null && event.bannerImageUrl!.isNotEmpty)
+                              if (ApiEndpoints.resolveMediaUrl(event.bannerImageUrl) != null)
                                 Image.network(
-                                  event.bannerImageUrl!.startsWith('http') 
-                                      ? event.bannerImageUrl! 
-                                      : 'https://ecosistema-centro.ddev.site${event.bannerImageUrl}',
+                                  ApiEndpoints.resolveMediaUrl(event.bannerImageUrl)!,
                                   fit: BoxFit.cover,
                                   errorBuilder: (context, error, stackTrace) => _FallbackBackground(isDark: isDark),
                                 )

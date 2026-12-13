@@ -10,6 +10,9 @@ import '../../../core/providers/theme_provider.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/api_client_notifier.dart';
 import '../../../core/widgets/main_layout.dart';
+import '../../../core/widgets/cl_backdrop.dart';
+import '../../../core/widgets/cl_components.dart';
+import '../../../core/utils/cl_formatters.dart';
 import '../../auth/views/login_view.dart';
 import '../providers/profile_provider.dart';
 import '../models/profile_model.dart';
@@ -566,9 +569,11 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     final profileAsync = ref.watch(profileProvider);
     final currentMember = ref.watch(authProvider);
     ref.watch(satCatalogsProvider); // Trigger catalog fetch early
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
 
     return MainLayout(
-      activeIndex: 2,
+      activeIndex: 3,
       child: profileAsync.when(
         data: (profile) {
           if (profile == null) {
@@ -578,8 +583,8 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
           if (!_isInit) _initControllers(profile);
 
           return RefreshIndicator(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            color: AppTheme.primaryColor,
+            backgroundColor: cs.surfaceContainerLow,
+            color: cs.primary,
             onRefresh: () async {
               _isInit = false;
               await ref
@@ -587,164 +592,107 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                   .fetchProfile(isBackgroundRefresh: true);
             },
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  AppTheme.spacingLarge, 32, AppTheme.spacingLarge, 150),
+              padding: const EdgeInsets.only(bottom: ClTokens.bottomBarClearance + 24),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Mi Perfil',
-                      style:
-                          Theme.of(context).textTheme.headlineMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                    ),
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? Colors.white.withOpacity(0.1)
-                            : Colors.white,
-                      ),
-                      child: IconButton(
-                        icon: const Icon(Icons.sync_rounded),
-                        color: AppTheme.primaryColor,
-                        tooltip: 'Actualizar perfil',
-                        onPressed: () async {
-                          _isInit = false;
-                          await ref
-                              .read(profileProvider.notifier)
-                              .fetchProfile(isBackgroundRefresh: true);
-                          if (context.mounted) {
-                            ToastAlerts.showSuccess(
-                                context, 'Verificando permisos de edición...');
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
                 _buildProfileHero(context, profile),
-                const SizedBox(height: 16),
-                Column(
-                  key: const ValueKey('profile_premium_grid'),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildPremiumMenuTile(
-                      context,
-                      icon: Icons.person_rounded,
-                      title: 'Membresía',
-                      onTap: () => _navigateToSection(
-                          context,
-                          'Membresía',
-                          'Información de tu cuenta',
-                          Icons.person_outline_rounded,
-                          (ctx, r, p) => _buildAccountTab(ctx, r, p)),
-                    ),
-                    _buildPremiumMenuTile(
-                      context,
-                      icon: Icons.settings_rounded,
-                      title: 'Ajustes de la App',
-                      onTap: () => _navigateToSection(
-                          context,
-                          'Ajustes',
-                          'Preferencias de la aplicación',
-                          Icons.settings_outlined,
-                          (ctx, r, p) => _buildSettingsTab(ctx, r, p)),
-                    ),
-                    /* TODO: Oculto solo por esta ocasión (Beneficiarios Legales)
-                    if (currentMember
-                            ?.hasPermission('profile.associated_members') ??
-                        false)
-                      _buildPremiumMenuTile(
-                        context,
-                        icon: Icons.family_restroom_rounded,
-                        title: 'Beneficiarios Legales',
-                        onTap: () => _navigateToSection(
-                            context,
-                            'Beneficiarios',
-                            'Gestión de dependientes',
-                            Icons.family_restroom_rounded,
-                            (ctx, r, p) => _buildBeneficiariesTab(ctx, p)),
-                      ),
-                    */
-                    /* TODO: Fase 2 - Módulo de Registro de Vehículos
-                    if (currentMember?.hasPermission('profile.vehicles') ??
-                        false)
-                      _buildPremiumMenuTile(
-                        context,
-                        icon: Icons.directions_car_rounded,
-                        title: 'Registro de Vehículos',
-                        onTap: () => _navigateToSection(
-                            context,
-                            'Mis Vehículos',
-                            'Solo 1 auto permitido por acceso',
-                            Icons.directions_car_outlined,
-                            (ctx, r, p) => _buildVehiclesTab(ctx, p)),
-                      ),
-                    */
-                    if (currentMember?.hasPermission('health.medical_data') ??
-                        false)
-                      _buildPremiumMenuTile(
-                        context,
-                        icon: Icons.monitor_heart_rounded,
-                        title: 'Información de Salud',
-                        onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const MainLayout(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: ClTokens.marginCompact),
+                  child: Column(
+                    key: const ValueKey('profile_premium_grid'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ClCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                        child: Column(
+                          children: [
+                            ClListItem(
+                              icon: Icons.badge_outlined,
+                              title: 'Membresía',
+                              subtitle: 'Datos y familia',
+                              onTap: () => _navigateToSection(
+                                context,
+                                'Membresía',
+                                'Información de tu cuenta',
+                                Icons.person_outline_rounded,
+                                (ctx, r, p) => _buildAccountTab(ctx, r, p),
+                              ),
+                            ),
+                            if (currentMember?.hasPermission('financial.view') ?? true) ...[
+                              const Divider(height: 1),
+                              ClListItem(
+                                icon: Icons.receipt_long_outlined,
+                                title: 'Saldos y pagos',
+                                subtitle: 'Al corriente',
+                                onTap: () => _navigateToSection(
+                                  context,
+                                  'Saldos y pagos',
+                                  'Consulta de saldos y cargos',
+                                  Icons.account_balance_wallet_outlined,
+                                  (ctx, r, p) => _buildFinancesTab(ctx, r, p),
+                                ),
+                              ),
+                            ],
+                            const Divider(height: 1),
+                            ClListItem(
+                              icon: Icons.tune_rounded,
+                              title: 'Preferencias',
+                              subtitle: 'Avisos y apariencia',
+                              onTap: () => _navigateToSection(
+                                context,
+                                'Preferencias',
+                                'Preferencias de la aplicación',
+                                Icons.settings_outlined,
+                                (ctx, r, p) => _buildSettingsTab(ctx, r, p),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ClListItem(
+                              icon: Icons.shield_outlined,
+                              title: 'Privacidad',
+                              subtitle: 'Aviso y permisos',
+                              onTap: () async {
+                                final url = Uri.parse(
+                                    'https://www.centrolibanes.org.mx/index.php/avisos-de-privacidad');
+                                if (await canLaunchUrl(url)) {
+                                  await launchUrl(url, mode: LaunchMode.externalApplication);
+                                }
+                              },
+                            ),
+                            if (currentMember?.hasPermission('health.medical_data') ?? false) ...[
+                              const Divider(height: 1),
+                              ClListItem(
+                                icon: Icons.favorite_outline_rounded,
+                                title: 'Salud y expediente',
+                                subtitle: 'Signos vitales y consultas',
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const MainLayout(
                                       activeIndex: 2,
                                       child: HealthView(),
-                                    ))),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const Divider(height: 1),
+                            ClListItem(
+                              icon: Icons.logout_rounded,
+                              title: 'Cerrar sesión',
+                              isDestructive: true,
+                              showChevron: false,
+                              onTap: () => _showLogoutConfirmation(context, ref),
+                            ),
+                          ],
+                        ),
                       ),
-                    if (currentMember?.hasPermission('financial.view') ?? false)
-                      _buildPremiumMenuTile(
-                        context,
-                        icon: Icons.account_balance_wallet_rounded,
-                        title: 'Saldos y Finanzas',
-                        onTap: () => _navigateToSection(
-                            context,
-                            'Finanzas',
-                            'Consulta de saldos y cargos',
-                            Icons.account_balance_wallet_outlined,
-                            (ctx, r, p) => _buildFinancesTab(ctx, r, p)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                _buildPremiumMenuTile(
-                  context,
-                  icon: Icons.logout_rounded,
-                  title: 'Cerrar Sesión Completa',
-                  isDestructive: true,
-                  onTap: () => _showLogoutConfirmation(context, ref),
-                ),
-                const SizedBox(height: 32),
-                Center(
-                  child: Column(
-                    children: [
-                      Text(
-                        'ArzSuite v1.0.0',
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: AppTheme.neutral400),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(
-                        onPressed: () async {
-                          final url = Uri.parse(
-                              'https://www.centrolibanes.org.mx/index.php/avisos-de-privacidad');
-                          if (await canLaunchUrl(url)) {
-                            await launchUrl(url,
-                                mode: LaunchMode.externalApplication);
-                          }
-                        },
-                        child: const Text('Términos y Condiciones'),
+                      const SizedBox(height: 24),
+                      Center(
+                        child: Text(
+                          'Centro Libanés · Socio ${profile.entityid}',
+                          style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
                       ),
                     ],
                   ),
@@ -753,48 +701,24 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
             ),
           );
         },
-        loading: () => const Center(
-            child: CircularProgressIndicator(color: AppTheme.primaryColor)),
+        loading: () => Center(
+            child: CircularProgressIndicator(color: cs.primary)),
         error: (error, _) => Center(child: Text('Error: $error')),
       ),
     );
   }
 
-  void _showLogoutConfirmation(BuildContext context, WidgetRef ref) {
-    showDialog(
+  Future<void> _showLogoutConfirmation(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showClConfirmBottomSheet(
       context: context,
-      builder: (BuildContext ctx) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Cerrar Sesión',
-              style: TextStyle(fontWeight: FontWeight.bold)),
-          content: const Text(
-            '¿Estás seguro de que deseas cerrar tu sesión completamente?\n\n'
-            'Esto removerá tu cuenta del dispositivo y deberás iniciar sesión nuevamente '
-            '(no podrás usar biometría hasta que vuelvas a configurar el acceso con código).',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancelar',
-                  style: TextStyle(color: AppTheme.neutral500)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _performFullLogout(ref);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.dangerColor,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Cerrar Sesión'),
-            ),
-          ],
-        );
-      },
+      title: '¿Cerrar sesión?',
+      description: 'Tendrás que volver a ingresar tu número de socio y el código de WhatsApp.',
+      safeButtonLabel: 'Quedarme',
+      destructiveButtonLabel: 'Cerrar sesión',
     );
+    if (confirmed == true && context.mounted) {
+      _performFullLogout(ref);
+    }
   }
 
   void _performFullLogout(WidgetRef ref) {
@@ -824,17 +748,18 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                   return const Scaffold(
                       body: Center(child: Text('Perfil no encontrado')));
                 return MainLayout(
-                  activeIndex: 2,
+                  activeIndex: 3,
                   child: Scaffold(
-                    appBar: CustomPremiumAppBar(
-                      title: title,
-                      subtitle: subtitle,
-                      icon: icon,
-                    ),
-                    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-                    body: SafeArea(
-                      bottom: false,
-                      child: builder(context, ref, profile),
+                    backgroundColor: Colors.transparent,
+                    body: ClBackdrop(
+                      child: Column(
+                        children: [
+                          ClDetailTopBar(title: title),
+                          Expanded(
+                            child: builder(context, ref, profile),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -924,105 +849,140 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
   }
 
   Widget _buildProfileHero(BuildContext context, ProfileModel profile) {
-    final String cleanName =
-        profile.fullname.replaceFirst(RegExp(r'^\d+\s*'), '');
+    final cleanName = ClFormatters.memberName(profile.fullname);
 
-    return Container(
-      padding: const EdgeInsets.all(AppTheme.spacingMedium),
-      decoration: BoxDecoration(
-        color: AppTheme.primaryColor,
-        borderRadius: BorderRadius.circular(AppTheme.borderRadiusLarge),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.primaryColor.withOpacity(0.3),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
+    return SizedBox(
+      height: 410,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          GestureDetector(
-            onTap: _onEditPhoto,
-            child: Stack(
-              children: [
-                CircleAvatar(
-                  radius: 40,
-                  backgroundColor: Colors.white.withOpacity(0.2),
-                  backgroundImage: _getProfileImage(profile.profilePicture),
-                  child: profile.profilePicture == null
-                      ? Text(
-                          profile.firstName?.isNotEmpty == true
-                              ? profile.firstName!.substring(0, 1).toUpperCase()
-                              : 'U',
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+          const ClHeroCover(
+            height: 410,
+            title: '',
+          ),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  ClMainTopBar(
+                    extraActions: [
+                      ClIconButton(
+                        icon: Icons.sync_rounded,
+                        semanticLabel: 'Actualizar perfil',
+                        onPressed: () async {
+                          _isInit = false;
+                          await ref
+                              .read(profileProvider.notifier)
+                              .fetchProfile(isBackgroundRefresh: true);
+                          if (context.mounted) {
+                            ToastAlerts.showSuccess(
+                                context, 'Perfil actualizado');
+                          }
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    onCarnetTap: () => showClCarnetSheet(
+                      context: context,
+                      fullName: cleanName,
+                      memberNumber: profile.entityid,
+                      roleLabel: 'Socio titular',
+                      qrWidget: QrImageView(
+                        data: 'MEMBER:${profile.entityid}:${profile.id}',
+                        version: QrVersions.auto,
+                        size: 210,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: ClTokens.marginCompact),
+                    child: Column(
+                      children: [
+                        GestureDetector(
+                          onTap: _onEditPhoto,
+                          child: Stack(
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.35),
+                                    width: 2.5,
+                                  ),
+                                ),
+                                child: CircleAvatar(
+                                  radius: 44,
+                                  backgroundColor: Colors.black.withValues(alpha: 0.4),
+                                  backgroundImage: _getProfileImage(profile.profilePicture),
+                                  child: profile.profilePicture == null
+                                      ? Text(
+                                          cleanName.isNotEmpty
+                                              ? cleanName.substring(0, 1).toUpperCase()
+                                              : 'S',
+                                          style: const TextStyle(
+                                            fontSize: 30,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                              Positioned(
+                                bottom: 0,
+                                right: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.edit_rounded,
+                                    color: Color(0xFF1D1B16),
+                                    size: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        )
-                      : null,
-                ),
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.2),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          cleanName,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                color: Colors.white,
+                                height: 1.15,
+                              ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Socio titular · ${profile.entityid}',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: Colors.white.withValues(alpha: 0.8),
+                              ),
+                        ),
+                        const SizedBox(height: 12),
+                        const ClStatusBadge(
+                          label: 'Membresía activa',
+                          variant: ClBadgeVariant.success,
                         ),
                       ],
                     ),
-                    child: const Icon(Icons.edit_rounded,
-                        color: AppTheme.primaryColor, size: 16),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  cleanName,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                        height: 1.2,
-                      ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    'Socio: ${profile.entityid}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          _buildSmallQr(context, profile),
         ],
       ),
     );

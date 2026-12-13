@@ -75,6 +75,11 @@ class AuthNotifier extends StateNotifier<Member?> {
     _prefs.remove('saved_member_type');
     _prefs.remove('saved_permissions');
     _prefs.remove('saved_has_accepted_terms');
+    for (final key in _prefs.getKeys().toList()) {
+      if (key.startsWith('cache_')) {
+        _prefs.remove(key);
+      }
+    }
   }
 
   void lockSession() {

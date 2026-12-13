@@ -1,1446 +1,1715 @@
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'package:app_arzsuite/core/network/api_endpoints.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
+import 'package:app_arzsuite/core/utils/cl_formatters.dart';
+import 'package:app_arzsuite/core/widgets/cl_backdrop.dart';
+import 'package:app_arzsuite/core/widgets/cl_components.dart';
 import 'package:app_arzsuite/core/widgets/responsive_container.dart';
 import 'package:app_arzsuite/core/widgets/main_layout.dart';
-
-import 'package:app_arzsuite/features/summer_course/views/summer_course_wizard_view.dart';
-import 'package:app_arzsuite/features/summer_course/widgets/access_card.dart';
-import 'package:app_arzsuite/features/summer_course/views/summer_course_scanner_view.dart';
-import 'package:app_arzsuite/features/summer_course/providers/active_course_provider.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import 'package:app_arzsuite/features/activities/providers/family_agenda_provider.dart';
-import 'package:app_arzsuite/core/providers/api_client_notifier.dart';
-import 'package:app_arzsuite/features/activities/models/family_agenda_item.dart';
-import 'package:app_arzsuite/features/events/providers/events_provider.dart';
-import 'package:app_arzsuite/features/tournaments/views/tournaments_dashboard_view.dart';
-import 'package:app_arzsuite/features/tournaments/providers/tournaments_provider.dart';
-import 'package:app_arzsuite/features/tournaments/widgets/premium_tournament_card.dart';
-import 'package:app_arzsuite/features/tournaments/views/tournament_my_detail_view.dart';
+import 'package:app_arzsuite/core/widgets/toast_alerts.dart';
 
 import 'package:app_arzsuite/core/providers/auth_provider.dart';
-import 'package:app_arzsuite/core/widgets/toast_alerts.dart';
+import 'package:app_arzsuite/core/providers/api_client_notifier.dart';
 import 'package:app_arzsuite/features/profile/providers/profile_provider.dart';
-import 'package:table_calendar/table_calendar.dart';
+import 'package:app_arzsuite/features/profile/views/health_view.dart';
+import 'package:app_arzsuite/features/activities/providers/family_agenda_provider.dart';
+import 'package:app_arzsuite/features/activities/models/family_agenda_item.dart';
+import 'package:app_arzsuite/features/activities/views/activities_dashboard_view.dart';
+import 'package:app_arzsuite/features/events/providers/events_provider.dart';
 import 'package:app_arzsuite/features/events/widgets/events_carousel.dart';
-import 'package:qr_flutter/qr_flutter.dart';
-import 'dart:convert';
-import 'package:app_arzsuite/core/network/api_endpoints.dart';
 
+/// Recorrido 02 · Inicio (Pantallas 2.1 Primera vez, 2.2 Con clases, 2.3 Carnet digital, 2.4 Avisos)
+/// + Recorrido 04 · Mis clases y detalle con hoja de confirmación (4.1 a 4.4).
 class HomeView extends ConsumerWidget {
   const HomeView({super.key});
 
-  ImageProvider? _getProfileImage(String? pictureData) {
-    if (pictureData == null || pictureData.isEmpty) return null;
+  String _formatHeaderDate(DateTime d) {
+    const days = [
+      'Lunes',
+      'Martes',
+      'Miércoles',
+      'Jueves',
+      'Viernes',
+      'Sábado',
+      'Domingo',
+    ];
+    const months = [
+      'enero',
+      'febrero',
+      'marzo',
+      'abril',
+      'mayo',
+      'junio',
+      'julio',
+      'agosto',
+      'septiembre',
+      'octubre',
+      'noviembre',
+      'diciembre',
+    ];
+    return '${days[(d.weekday - 1).clamp(0, 6)]} ${d.day} de ${months[(d.month - 1).clamp(0, 11)]}';
+  }
 
-    if (pictureData.startsWith('http')) {
-      final uri = Uri.parse(pictureData);
-      final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
-      final newUri = uri
-          .replace(queryParameters: {...uri.queryParameters, 't': timestamp});
-      return NetworkImage(newUri.toString());
-    } else if (pictureData.startsWith('/') && pictureData.length < 1000) {
-      final domain = ApiEndpoints.baseUrlCakePHP.replaceAll('/api/', '');
-      final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
-      return NetworkImage('$domain$pictureData?t=$timestamp');
-    }
+  void _openCarnet(BuildContext context, WidgetRef ref) {
+    final profile = ref.read(profileProvider).valueOrNull;
+    final member = ref.read(authProvider);
 
-    try {
-      String base64String =
-          pictureData.contains(',') ? pictureData.split(',').last : pictureData;
-      base64String = base64String.replaceAll(RegExp(r'\s+'), '');
-      if (base64String.length % 4 > 0) {
-        base64String += '=' * (4 - base64String.length % 4);
-      }
-      return MemoryImage(base64Decode(base64String));
-    } catch (e) {
-      return null;
-    }
+    final rawName = profile?.fullname ?? member?.firstName ?? 'Socio';
+    final cleanName = ClFormatters.memberName(rawName);
+    final memberNum = profile?.entityid ?? member?.membershipNumber ?? '1045701';
+    final id = profile?.id.toString() ?? member?.id ?? '1';
+    final roleLabel = (member?.isTitular ?? true) ? 'Socio titular' : 'Asociado';
+
+    showClCarnetSheet(
+      context: context,
+      fullName: cleanName,
+      memberNumber: memberNum,
+      roleLabel: roleLabel,
+      qrWidget: QrImageView(
+        data: 'MEMBER:$memberNum:$id',
+        version: QrVersions.auto,
+        size: 210,
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
+
+  void _openAvisos(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const _AvisosScreen()),
+    );
+  }
+
+  void _openMisClases(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const MisClasesScreen()),
+    );
+  }
+
+  void _openClassDetail(BuildContext context, FamilyAgendaItem item) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => _ClassDetailScreen(item: item)),
+    );
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentMember = ref.watch(authProvider);
-
     final profileAsync = ref.watch(profileProvider);
+    final agendaAsync = ref.watch(familyAgendaProvider);
+    final healthAsync = ref.watch(healthProvider);
+    final eventsAsync = ref.watch(institutionalEventsProvider);
 
-    String firstName = '';
-    String fullNameToParse = '';
-
-    // Intentamos obtener el nombre del perfil (más preciso) o del authProvider
-    profileAsync.whenData((profile) {
-      if (profile != null) {
-        fullNameToParse = profile.firstName?.isNotEmpty == true 
-            ? profile.firstName! 
-            : profile.fullname;
-      }
-    });
-
-    if (fullNameToParse.isEmpty && currentMember != null && currentMember.firstName.isNotEmpty) {
-      fullNameToParse = currentMember.firstName;
+    String firstName = 'Socio';
+    final rawName = profileAsync.valueOrNull?.fullname ?? currentMember?.firstName ?? '';
+    if (rawName.isNotEmpty) {
+      final cleaned = ClFormatters.memberName(rawName);
+      firstName = cleaned.split(' ').first;
     }
 
-    if (fullNameToParse.isNotEmpty) {
-      final parts = fullNameToParse.trim().split(' ');
-      
-      // Remover números iniciales (ej. número de membresía)
-      while (parts.isNotEmpty && int.tryParse(parts.first) != null) {
-        parts.removeAt(0);
-      }
-      
-      if (parts.isNotEmpty) {
-        firstName = parts.first;
-        if (firstName.toLowerCase() == 'socio' && parts.length > 1) {
-            firstName = parts[1]; // Saltar la palabra 'Socio'
-        }
-        if (firstName.length > 1) {
-          firstName = firstName[0].toUpperCase() + firstName.substring(1).toLowerCase();
-        }
-      }
-    }
+    final greetingLine = 'Hola, $firstName · ${_formatHeaderDate(DateTime.now())}';
+
+    // Próxima clase a partir del momento actual
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final upcomingItems = (agendaAsync.valueOrNull ?? [])
+        .where((i) => i.timestamp >= nowSec - 3600)
+        .toList()
+      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+    final nextClass = upcomingItems.isNotEmpty
+        ? upcomingItems.first
+        : ((agendaAsync.valueOrNull?.isNotEmpty == true)
+            ? agendaAsync.valueOrNull!.first
+            : null);
 
     return MainLayout(
       activeIndex: 0,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Sticky/Fixed Integrated Header
-          Container(
-            padding: const EdgeInsets.fromLTRB(AppTheme.spacingLarge, 32, AppTheme.spacingLarge, 24),
-            decoration: BoxDecoration(
-              color: Theme.of(context).scaffoldBackgroundColor, // Matches scaffold to blend seamlessly
-            ),
-            child: profileAsync.when(
-              data: (profile) {
-                final String displayName = profile != null 
-                    ? profile.fullname.replaceFirst(RegExp(r'^\d+\s*'), '').split(' ').take(2).join(' ') 
-                    : (firstName.isNotEmpty ? firstName : 'Socio');
-                final imageProvider = profile != null ? _getProfileImage(profile.profilePicture) : null;
-                
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    if (imageProvider != null)
-                      CircleAvatar(
-                        radius: 28,
-                        backgroundColor: AppTheme.neutral200,
-                        backgroundImage: imageProvider,
-                      )
-                    else
-                      CircleAvatar(
-                        radius: 28,
-                        backgroundColor: AppTheme.neutral200,
-                        child: Text(
-                          firstName.isNotEmpty ? firstName[0].toUpperCase() : 'U',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+      useSafeAreaTop: false,
+      child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        child: ResponsiveContainer(
+          padding: 0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── Portada con foto (3.5) + Barra superior principal (3.3) ──
+              Stack(
+                children: [
+                  if (nextClass != null)
+                    ClHeroCover(
+                      height: ClTokens.heroHeight,
+                      image: ApiEndpoints.resolveMediaUrl(nextClass.bannerUrl) !=
+                              null
+                          ? NetworkImage(
+                              ApiEndpoints.resolveMediaUrl(nextClass.bannerUrl)!,
+                            )
+                          : null,
+                      greeting: greetingLine,
+                      eyebrow:
+                          'TU PRÓXIMA CLASE · ${ClFormatters.friendlyDate(DateTime.fromMillisecondsSinceEpoch(nextClass.timestamp * 1000)).toUpperCase()} ${_extractStartTime(nextClass.timeBlock)}',
+                      title: _ClassListCard.cleanActivityDisplayTitle(
+                        nextClass.title,
+                      ),
+                      subtitle: [
+                        ClFormatters.location(
+                          nextClass.lugarSeleccionado?.isNotEmpty == true
+                              ? '${nextClass.subtitle.replaceAll(' - ', ', ')} · ${nextClass.lugarSeleccionado}'
+                              : nextClass.subtitle.replaceAll(' - ', ', '),
+                        ),
+                        if (nextClass.profesorName?.trim().isNotEmpty == true)
+                          ClFormatters.professorName(nextClass.profesorName),
+                      ].join(' · '),
+                      actions: [
+                        ClHeroButton(
+                          label: 'Ver detalle',
+                          isPrimary: true,
+                          onPressed: () => _openClassDetail(context, nextClass),
+                        ),
+                        ClHeroButton(
+                          label: 'Mis clases',
+                          isPrimary: false,
+                          onPressed: () => _openMisClases(context),
+                        ),
+                      ],
+                    )
+                  else
+                    ClHeroCover(
+                      height: ClTokens.heroHeight,
+                      greeting: greetingLine,
+                      eyebrow: 'BIENVENIDO A TU CLUB',
+                      title: 'Elige tu primera clase',
+                      subtitle:
+                          'Más de 120 actividades en Hermes y Glaciar. Muchas ya vienen con tu membresía.',
+                      actions: [
+                        ClHeroButton(
+                          label: 'Ver actividades',
+                          isPrimary: true,
+                          onPressed: () {
+                            Navigator.of(context).pushReplacement(
+                              PageRouteBuilder(
+                                pageBuilder: (_, __, ___) =>
+                                    const ActivitiesDashboardView(),
+                                transitionDuration: Duration.zero,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: ClTokens.space2),
+                        child: ClMainTopBar(
+                          onCarnetTap: () => _openCarnet(context, ref),
+                          onAvisosTap: () => _openAvisos(context),
+                          hasUnreadAvisos: true,
                         ),
                       ),
-                    const SizedBox(width: 16),
+                    ),
+                  ),
+                ],
+              ),
+
+              // ── Contenido que sube 24 px sobre el fundido (comp.hero.overlapNext) ──
+              Transform.translate(
+                offset: const Offset(0, -ClTokens.heroOverlapNext),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: ClTokens.marginCompact,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 1. Sección TU SALUD · Última consulta (Pantallas 2.1 y 2.2)
+                      _buildHealthSummarySection(context, healthAsync),
+
+                      const SizedBox(height: ClTokens.space8),
+
+                      // 2. Sección MIS CLASES / AGENDA DE LA SEMANA
+                      _buildUpcomingClassesSection(context, agendaAsync),
+
+                      // 3. Eventos institucionales (si existen)
+                      eventsAsync.when(
+                        loading: () => const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(height: ClTokens.space8),
+                            ClSkeletonBox(width: 90, height: 12, radius: 6),
+                            SizedBox(height: 6),
+                            ClSkeletonBox(width: 170, height: 24, radius: 8),
+                            SizedBox(height: ClTokens.space4),
+                            ClSkeletonBox(height: 180),
+                          ],
+                        ),
+                        error: (_, __) => const SizedBox.shrink(),
+                        data: (events) {
+                          if (events.isEmpty) return const SizedBox.shrink();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: ClTokens.space8),
+                              Text(
+                                'EN EL CLUB',
+                                style: context.clType.eyebrow.copyWith(
+                                  color: context.clColors.accent,
+                                ),
+                              ),
+                              const SizedBox(height: ClTokens.space1),
+                              Text(
+                                'Próximos eventos',
+                                style: Theme.of(context).textTheme.headlineSmall,
+                              ),
+                              const SizedBox(height: ClTokens.space4),
+                              const EventsCarousel(),
+                            ],
+                          );
+                        },
+                      ),
+
+                      // Espacio libre obligatorio al final (sys.layout.bottomBarClearance = 112)
+                      const SizedBox(height: ClTokens.bottomBarClearance),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _extractStartTime(String rawTime) {
+    final match = RegExp(r'\d{1,2}:\d{2}').firstMatch(rawTime);
+    return match?.group(0) ?? rawTime.split(' ').first;
+  }
+
+  Widget _buildHealthSummarySection(
+    BuildContext context,
+    AsyncValue<HealthData> healthAsync,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final cl = context.clColors;
+    final tt = Theme.of(context).textTheme;
+
+    void goToHealth() {
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, __, ___) => const MainLayout(
+            activeIndex: 2,
+            useSafeAreaTop: false,
+            child: HealthView(),
+          ),
+          transitionDuration: Duration.zero,
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'TU SALUD',
+                  style: context.clType.eyebrow.copyWith(color: cl.accent),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Última consulta',
+                  style: tt.headlineSmall?.copyWith(color: cs.onSurface),
+                ),
+              ],
+            ),
+            GestureDetector(
+              onTap: goToHealth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Ver todo',
+                      style: tt.labelMedium?.copyWith(color: cl.accent),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: cl.accent),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ClTokens.space4),
+        healthAsync.when(
+          loading: () => const ClSkeletonCard(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClSkeletonBox(width: 170, height: 12, radius: 6),
+                      SizedBox(height: 10),
+                      ClSkeletonBox(width: 118, height: 28, radius: 8),
+                    ],
+                  ),
+                ),
+                ClSkeletonBox(width: 76, height: 24, radius: 8),
+              ],
+            ),
+          ),
+          error: (_, __) => ClCard(
+            onTap: goToHealth,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Servicio médico del club',
+                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Consulta tus signos vitales y visitas',
+                        style: tt.titleSmall?.copyWith(color: cs.onSurface),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+              ],
+            ),
+          ),
+          data: (health) {
+            final bp = health.vitals?.tensionArterial;
+            final lastRecord = health.medicalRecords.isNotEmpty
+                ? health.medicalRecords.first
+                : null;
+            final rawDate = lastRecord?.visitDate ?? health.vitals?.date;
+            String dateLabel = 'Servicio médico';
+            if (rawDate != null && rawDate.trim().isNotEmpty) {
+              final clean = rawDate.trim().split(' ').first;
+              final parts = clean.split(RegExp(r'[-/]'));
+              DateTime? dt;
+              if (parts.length == 3) {
+                dt = parts[0].length == 4
+                    ? DateTime.tryParse(clean)
+                    : DateTime(
+                        int.tryParse(parts[2]) ?? DateTime.now().year,
+                        int.tryParse(parts[1]) ?? 1,
+                        int.tryParse(parts[0]) ?? 1,
+                      );
+              }
+              dateLabel = dt != null ? ClFormatters.shortDate(dt) : clean;
+            }
+            final rawLoc = lastRecord?.locationName ?? health.vitals?.locationName;
+            final locLabel = (rawLoc != null &&
+                    rawLoc.trim().isNotEmpty &&
+                    rawLoc.toLowerCase() != 'no especificada')
+                ? 'Servicio médico ${ClFormatters.location(rawLoc)}'
+                : 'Servicio médico';
+
+            if (bp != null && bp.trim().isNotEmpty) {
+              final bpParts = bp.trim().split('/');
+              final sys = double.tryParse(bpParts.first.trim());
+              final dia = bpParts.length > 1
+                  ? double.tryParse(bpParts[1].trim())
+                  : null;
+              final inRange = sys != null &&
+                  sys >= 90 &&
+                  sys <= 130 &&
+                  (dia == null || (dia >= 60 && dia <= 85));
+
+              return ClCard(
+                onTap: goToHealth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'Hola,',
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-                                  height: 1.0,
-                                ),
+                            '$dateLabel · $locLabel',
+                            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            displayName,
-                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.w900,
-                                  color: Theme.of(context).colorScheme.onSurface,
-                                  letterSpacing: -0.5,
-                                  height: 1.1,
+                          const SizedBox(height: 6),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                bp,
+                                style: context.clType.dataLarge.copyWith(
+                                  color: cs.onSurface,
                                 ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'mmHg',
+                                style: tt.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    if (profile != null) ...[
-                      const SizedBox(width: 16),
-                      GestureDetector(
-                        onTap: () {
-                          final qrData = 'MEMBER:${profile.entityid}:${profile.id}';
-                          final cleanName = profile.fullname.replaceFirst(RegExp(r'^\d+\s*'), '');
-                          
-                          showDialog(
-                            context: context,
-                            builder: (context) => Dialog(
-                              backgroundColor: Colors.transparent,
-                              insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                alignment: Alignment.center,
-                                children: [
-                                  Hero(
-                                    tag: 'home-qr-hero',
-                                    flightShuttleBuilder: (flightContext, animation, flightDirection, fromHeroContext, toHeroContext) {
-                                      return DefaultTextStyle(
-                                        style: DefaultTextStyle.of(toHeroContext).style,
-                                        child: toHeroContext.widget,
-                                      );
-                                    },
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(24),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(24),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(alpha: 0.2),
-                                              blurRadius: 15,
-                                              offset: const Offset(0, 10),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            QrImageView(
-                                              data: qrData,
-                                              version: QrVersions.auto,
-                                              size: 250.0,
-                                              eyeStyle: const QrEyeStyle(
-                                                eyeShape: QrEyeShape.circle,
-                                                color: Colors.black,
-                                              ),
-                                              dataModuleStyle: const QrDataModuleStyle(
-                                                dataModuleShape: QrDataModuleShape.circle,
-                                                color: Colors.black,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 24),
-                                            Text(
-                                              'CARNET DIGITAL',
-                                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                                    fontWeight: FontWeight.bold,
-                                                    letterSpacing: 2,
-                                                    color: AppTheme.neutral500,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Text(
-                                              cleanName.toUpperCase(),
-                                              textAlign: TextAlign.center,
-                                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                                    fontWeight: FontWeight.bold,
-                                                    color: Colors.black87,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                              decoration: BoxDecoration(
-                                                color: AppTheme.neutral100,
-                                                borderRadius: BorderRadius.circular(12),
-                                                border: Border.all(color: AppTheme.neutral200),
-                                              ),
-                                              child: Text(
-                                                'Socio: ${profile.entityid}',
-                                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                                      fontWeight: FontWeight.w600,
-                                                      color: AppTheme.neutral700,
-                                                    ),
-                                              ),
-                                            ),
-                                            const SizedBox(height: 16),
-                                            const Text(
-                                              'Utiliza este código para identificarte en temas relacionados con tu membresía.',
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                color: AppTheme.neutral500,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: -20,
-                                    right: -20,
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        onTap: () => Navigator.pop(context),
-                                        customBorder: const CircleBorder(),
-                                        child: Container(
-                                          padding: const EdgeInsets.all(8),
-                                          decoration: BoxDecoration(
-                                            color: AppTheme.primaryColor.withValues(alpha: 0.9),
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Icon(Icons.close_rounded,
-                                              color: Colors.white, size: 24),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                        child: Hero(
-                          tag: 'home-qr-hero',
-                          child: QrImageView(
-                            data: 'MEMBER:${profile.entityid}:${profile.id}',
-                            version: QrVersions.auto,
-                            size: 44.0, // Slightly bigger to compensate for padding removal
-                            eyeStyle: const QrEyeStyle(
-                              eyeShape: QrEyeShape.circle,
-                              color: Colors.black,
-                            ),
-                            dataModuleStyle: const QrDataModuleStyle(
-                              dataModuleShape: QrDataModuleShape.circle,
-                              color: Colors.black,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ]
+                    ClStatusBadge(
+                      label: inRange ? 'En rango' : 'Fuera de rango',
+                      variant: inRange
+                          ? ClBadgeVariant.success
+                          : ClBadgeVariant.error,
+                    ),
                   ],
-                );
-              },
-              loading: () => Row(
+                ),
+              );
+            }
+
+            return ClCard(
+              onTap: goToHealth,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const CircleAvatar(radius: 28, backgroundColor: AppTheme.neutral200),
-                  const SizedBox(width: 16),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(width: 40, height: 14, color: AppTheme.neutral200),
-                      const SizedBox(height: 8),
-                      Container(width: 120, height: 20, color: AppTheme.neutral200),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Tensión arterial',
+                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Sin registro',
+                          style: tt.titleSmall?.copyWith(color: cs.onSurface),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Se registra en tu próxima visita a servicio médico',
+                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
+                  Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
                 ],
               ),
-              error: (_, __) => Text('Hola $firstName'),
-            ),
-          ),
-          
-          // Scrollable Content
-          Expanded(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              child: ResponsiveContainer(
-                padding: 0,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 32),
-                    // ── Accesos Rápidos (verano + torneos unificados) ─────────
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final isStaffOrInstructor = currentMember?.memberType == 'staff' || currentMember?.memberType == 'instructor' || currentMember?.memberType == 'profesor';
-                        // TODO: Cambiar a true para volver a mostrar torneos
-                        const bool isTournamentsEnabled = false;
-                        final hasTournaments  = (currentMember?.hasPermission('tournaments.dashboard') ?? false) && isTournamentsEnabled;
-                        final hasSummerEnroll = (currentMember?.hasPermission('summer_course.enroll') ?? false) || (currentMember?.hasPermission('manage_family') ?? false);
-                        if (!hasTournaments && !hasSummerEnroll && !isStaffOrInstructor) return const SizedBox.shrink();
-
-                        final activeCourseAsync = ref.watch(activeSummerCourseProvider);
-
-                        return activeCourseAsync.when(
-                          data: (courseData) {
-                            // TODO: Cambiar a true para volver a mostrar el curso de verano
-                            const bool isSummerCourseEnabled = false;
-                            final hasActiveCourse = courseData?['has_active_course'] == true;
-                            final showSummer = hasActiveCourse && hasSummerEnroll && isSummerCourseEnabled;
-                            final showQRScanner = hasActiveCourse && isStaffOrInstructor && isSummerCourseEnabled;
-                            
-                            if (!showSummer && !hasTournaments && !showQRScanner) return const SizedBox.shrink();
-
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (showSummer)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                                    child: SummerCourseAccessCard(),
-                                  ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'ACCESOS RÁPIDOS',
-                                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                              color: AppTheme.primaryColor,
-                                              fontWeight: FontWeight.w900,
-                                              letterSpacing: 2,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 16),
-                                      Row(
-                                        children: [
-                                          // Izquierda: Inscripción > Torneos > vacío
-                                          if (showSummer)
-                                            Expanded(
-                                              child: _CompactActionCard(
-                                                title: 'Inscripción',
-                                                subtitle: courseData?['course']?['name'] ?? 'Curso de Verano',
-                                                icon: Icons.sunny,
-                                                color: AppTheme.primaryColor,
-                                                onTap: () {
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                      builder: (_) => const SummerCourseWizardView(),
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                            )
-                                          else if (hasTournaments)
-                                            Expanded(
-                                              child: _CompactActionCard(
-                                                title: 'Torneos',
-                                                subtitle: 'Competencias',
-                                                icon: Icons.emoji_events,
-                                                color: Colors.deepPurple,
-                                                onTap: () {
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                      builder: (_) => const TournamentsDashboardView(),
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                            ),
-                                          const SizedBox(width: 16),
-                                          // Derecha: Torneos (cuando ambos activos) o vacío
-                                          if (showSummer && hasTournaments)
-                                            Expanded(
-                                              child: _CompactActionCard(
-                                                title: 'Torneos',
-                                                subtitle: 'Competencias',
-                                                icon: Icons.emoji_events,
-                                                color: Colors.deepPurple,
-                                                onTap: () {
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                      builder: (_) => const TournamentsDashboardView(),
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                            )
-                                          else
-                                            const Expanded(child: SizedBox.shrink()),
-                                        ],
-                                      ),
-                                      if (showQRScanner) ...[
-                                        const SizedBox(height: 24),
-                                        Text(
-                                          'STAFF VERANO',
-                                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                                color: const Color(0xFFE65100),
-                                                fontWeight: FontWeight.w900,
-                                                letterSpacing: 2,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 16),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: _CompactActionCard(
-                                                title: 'Escáner QR',
-                                                subtitle: 'Control Staff',
-                                                icon: Icons.qr_code_scanner_rounded,
-                                                color: const Color(0xFFE65100),
-                                                onTap: () {
-                                                  Navigator.of(context).push(
-                                                    MaterialPageRoute(
-                                                      builder: (_) => const SummerCourseScannerView(),
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                            ),
-                                            const SizedBox(width: 16),
-                                            const Spacer(),
-                                          ],
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                          loading: () {
-                            if (!hasTournaments) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'ACCESOS RÁPIDOS',
-                                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                          color: AppTheme.primaryColor,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 2,
-                                        ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: _CompactActionCard(
-                                          title: 'Torneos',
-                                          subtitle: 'Competencias',
-                                          icon: Icons.emoji_events,
-                                          color: Colors.deepPurple,
-                                          onTap: () {
-                                            Navigator.of(context).push(
-                                              MaterialPageRoute(
-                                                builder: (_) => const TournamentsDashboardView(),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                       const SizedBox(width: 16),
-                                       const Expanded(child: SizedBox.shrink()),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                          error: (_, __) {
-                            if (!hasTournaments) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'ACCESOS RÁPIDOS',
-                                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                          color: AppTheme.primaryColor,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 2,
-                                        ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: _CompactActionCard(
-                                          title: 'Torneos',
-                                          subtitle: 'Competencias',
-                                          icon: Icons.emoji_events,
-                                          color: Colors.deepPurple,
-                                          onTap: () {
-                                            Navigator.of(context).push(
-                                              MaterialPageRoute(
-                                                builder: (_) => const TournamentsDashboardView(),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                       const SizedBox(width: 16),
-                                       const Expanded(child: SizedBox.shrink()),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final eventsAsync = ref.watch(institutionalEventsProvider);
-                        final agendaAsync = ref.watch(familyAgendaProvider);
-
-                        // Evaluamos el estado "cargado" de ambos, si es isLoading o hasError asumimos falso temporalmente
-                        // o delegamos el UI de carga a los widgets internos.
-                        // Para este caso, mostraremos la sección si hay datos o si aún está cargando 
-                        // (para que se vean los skeletons/shimmer dentro de cada widget).
-                        final hasEvents = eventsAsync.maybeWhen(
-                          data: (events) => events.isNotEmpty,
-                          orElse: () => true, // Si carga o error, dejamos que EventsCarousel lo maneje
-                        );
-                        
-                        final hasAgenda = agendaAsync.maybeWhen(
-                          data: (items) => items.isNotEmpty,
-                          orElse: () => true, // Igual con agenda
-                        );
-
-                        final canSeeAgenda = currentMember?.hasPermission('dashboard.agenda') ?? false;
-                        final showAgenda = hasAgenda && canSeeAgenda;
-
-                        if (!hasEvents && !showAgenda && eventsAsync.hasValue && agendaAsync.hasValue) {
-                           // Ambos ya cargaron (hasValue) y ambos están vacíos
-                           return Padding(
-                             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge, vertical: 48),
-                             child: Center(
-                               child: Text(
-                                 'Sin eventos y sin actividades.',
-                                 style: TextStyle(
-                                   color: AppTheme.neutral500, 
-                                   fontStyle: FontStyle.italic,
-                                   fontSize: 16,
-                                 ),
-                               ),
-                             ),
-                           );
-                        }
-
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (hasEvents) ...[
-                              const SizedBox(height: 32),
-                              const EventsCarousel(),
-                            ],
-                            
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingLarge),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (showAgenda) ...[
-                                    const SizedBox(height: 32),
-                                    Text(
-                                      'AGENDA DEPORTIVA',
-                                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                            color: AppTheme.primaryColor,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: 2,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 16),
-                                    _AgendaWidget(currentMember: currentMember),
-                                  ],
-                                  
-                                  // TODO: Cambiar a true el flag (&& false) de esta línea para volver a mostrar Mis Torneos
-                                  if ((currentMember?.hasPermission('dashboard.tournaments') ?? false) && false) ...[
-                                    const SizedBox(height: 32),
-                                    Text(
-                                      'MIS TORNEOS',
-                                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                            color: Colors.deepPurple,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: 2,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 16),
-                                    const _TournamentsListWidget(),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                
-                const SizedBox(height: 48),
-                
-                // Bottom Logo or Branding
-                Center(
-                  child: Opacity(
-                    opacity: 0.3,
-                    child: Image.asset(
-                      'assets/images/logo-centro-libanes.png',
-                      height: 50,
-                    ),
-                  ),
-                ),
-                Builder(
-                  builder: (context) {
-                    final bool isMobile = MediaQuery.of(context).size.width < AppTheme.breakpointTablet;
-                    return SizedBox(height: isMobile ? 120 : 32);
-                  }
-                ),
-              ],
-            ),
-          ),
+            );
+          },
         ),
-      ),
       ],
-      ),
     );
   }
-}
 
-class _CompactActionCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
+  Widget _buildUpcomingClassesSection(
+    BuildContext context,
+    AsyncValue<List<FamilyAgendaItem>> agendaAsync,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final cl = context.clColors;
+    final tt = Theme.of(context).textTheme;
 
-  const _CompactActionCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final Brightness brightness = Theme.of(context).brightness;
-    final bool isDark = brightness == Brightness.dark;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-        border: Border.all(
-          color: isDark ? AppTheme.neutral800 : AppTheme.neutral200.withValues(alpha: 0.5),
-          width: 1,
-        ),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          splashColor: color.withValues(alpha: 0.1),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-            child: Column(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(icon, color: color, size: 24),
-                ),
-                const SizedBox(height: 16),
                 Text(
-                  subtitle,
-                  style: TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 11,
-                    letterSpacing: 0.5,
-                  ),
+                  'TU SEMANA',
+                  style: context.clType.eyebrow.copyWith(color: cl.accent),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                        color: Theme.of(context).colorScheme.onSurface,
-                        fontSize: 15,
-                        letterSpacing: -0.3,
+                  'Mis clases',
+                  style: tt.headlineSmall?.copyWith(color: cs.onSurface),
+                ),
+              ],
+            ),
+            GestureDetector(
+              onTap: () => _openMisClases(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Ver agenda',
+                      style: tt.labelMedium?.copyWith(color: cl.accent),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: cl.accent),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ClTokens.space4),
+        agendaAsync.when(
+          loading: () => const Column(
+            children: [
+              _ClassCardSkeleton(),
+              SizedBox(height: ClTokens.space4),
+              _ClassCardSkeleton(),
+            ],
+          ),
+          error: (_, __) => const ClBanner(
+            title: 'No pudimos cargar tus clases',
+            message: 'Revisa tu conexión e intenta de nuevo.',
+            variant: ClBannerVariant.error,
+          ),
+          data: (items) {
+            if (items.isEmpty) {
+              return ClCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Aún no tienes clases esta semana',
+                      style: tt.titleSmall?.copyWith(color: cs.onSurface),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Explora el catálogo e inscríbete a las actividades incluidas en tu membresía.',
+                      style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: ClTokens.space5),
+                    SizedBox(
+                      height: ClTokens.buttonHeightCompact,
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.of(context).pushReplacement(
+                            PageRouteBuilder(
+                              pageBuilder: (_, __, ___) =>
+                                  const ActivitiesDashboardView(),
+                              transitionDuration: Duration.zero,
+                            ),
+                          );
+                        },
+                        child: const Text('Ver actividades'),
                       ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+            final upcomingOnly = items
+                .where((i) => i.timestamp >= nowSec - 3600)
+                .toList();
+            final previewItems =
+                (upcomingOnly.isNotEmpty ? upcomingOnly : items)
+                    .take(3)
+                    .toList();
+            return Column(
+              children: previewItems.map((item) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: ClTokens.space4),
+                  child: _ClassListCard(
+                    item: item,
+                    onTap: () => _openClassDetail(context, item),
+                  ),
+                );
+              }).toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Tarjeta de clase que se toca completa y lleva al detalle (Sección 3.6:
+/// "Lo que deshace algo, como cancelar una clase, nunca va en la tarjeta. Va en el detalle").
+class _ClassListCard extends StatelessWidget {
+  final FamilyAgendaItem item;
+  final VoidCallback onTap;
+  final bool showPersonBadge;
+  final bool isCurrentUser;
+
+  const _ClassListCard({
+    required this.item,
+    required this.onTap,
+    this.showPersonBadge = false,
+    this.isCurrentUser = false,
+  });
+
+  static String cleanActivityDisplayTitle(String rawTitle) {
+    final cleaned = rawTitle
+        .replaceAll(
+          RegExp(
+            r'\s*[•·-]\s*(general|grupo único|grupo unico|único|unico|libre)\s*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    return ClFormatters.activityName(cleaned);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final cl = context.clColors;
+    final tt = Theme.of(context).textTheme;
+    final startTime = HomeView._extractStartTime(item.timeBlock);
+    final durationClean = ClFormatters.duration(item.durationStr);
+    final activityTitle = cleanActivityDisplayTitle(item.title);
+    final rawSub = item.subtitle.replaceAll(' - ', ', ');
+    final locationClean = ClFormatters.location(
+      item.lugarSeleccionado?.isNotEmpty == true
+          ? '$rawSub · ${item.lugarSeleccionado}'
+          : rawSub,
+    );
+    final profClean = item.profesorName?.trim().isNotEmpty == true
+        ? ClFormatters.professorName(item.profesorName)
+        : null;
+    final subtitleLine = profClean != null && profClean != 'Por asignar'
+        ? '$profClean · $locationClean'
+        : locationClean;
+
+    final personClean = ClFormatters.memberName(item.personName);
+    final personFirst = personClean.isNotEmpty
+        ? personClean.split(' ').first
+        : 'Socio';
+    final personInitial =
+        personFirst.isNotEmpty ? personFirst[0].toUpperCase() : 'S';
+    final resolvedBanner = ApiEndpoints.resolveMediaUrl(item.bannerUrl);
+
+    return ClCard(
+      onTap: onTap,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Miniatura 68 × 68 con foto de la actividad + velo oscuro (Hood 4.1 / 4.2)
+          Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(ClTokens.radiusMedium),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF2B483D),
+                  Color(0xFF193128),
+                  Color(0xFF3E3400),
+                ],
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (resolvedBanner != null)
+                  Image.network(
+                    resolvedBanner,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x4D000000),
+                        Color(0xB30D1512),
+                      ],
+                    ),
+                  ),
+                ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      startTime,
+                      style: context.clType.dataMedium.copyWith(
+                        fontSize: 16,
+                        color: Colors.white,
+                        height: 1.1,
+                      ),
+                    ),
+                    if (durationClean.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        durationClean,
+                        style: tt.labelSmall?.copyWith(
+                          color: Colors.white.withValues(alpha: 0.85),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
           ),
-        ),
+          const SizedBox(width: ClTokens.space4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showPersonBadge && personClean.isNotEmpty) ...[
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: isCurrentUser
+                              ? cs.primaryContainer
+                              : cl.infoContainer,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          personInitial,
+                          style: tt.labelSmall?.copyWith(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: isCurrentUser
+                                ? cs.onPrimaryContainer
+                                : cl.onInfoContainer,
+                            height: 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          isCurrentUser ? '$personFirst · tú' : personFirst,
+                          style: tt.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                Text(
+                  activityTitle,
+                  style: tt.titleSmall?.copyWith(color: cs.onSurface),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitleLine,
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (!showPersonBadge) ...[
+                  const SizedBox(height: 8),
+                  const ClStatusBadge(
+                    label: 'Inscrita',
+                    variant: ClBadgeVariant.success,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: ClTokens.space2),
+          Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+        ],
       ),
     );
   }
 }
 
-class _AgendaWidget extends ConsumerStatefulWidget {
-  final currentMember;
-  const _AgendaWidget({this.currentMember});
+class _ClassCardSkeleton extends StatelessWidget {
+  const _ClassCardSkeleton();
 
   @override
-  ConsumerState<_AgendaWidget> createState() => _AgendaWidgetState();
-}
-class _AgendaWidgetState extends ConsumerState<_AgendaWidget> {
-  String _selectedSocioId = 'ME'; // 'ME', 'ALL', or a specific socioId
-  DateTime? _selectedDate;
-
-  @override
-  void dispose() {
-    super.dispose();
-  }
-
-  Future<void> _cancelar(BuildContext context, int id, String title) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cancelar reserva'),
-        content: Text('¿Estás seguro que deseas cancelar tu lugar en "$title"?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true), 
-            child: const Text('Sí, cancelar', style: TextStyle(color: Colors.red)),
+  Widget build(BuildContext context) {
+    return const ClSkeletonCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ClSkeletonBox(
+            width: 68,
+            height: 68,
+            radius: ClTokens.radiusMedium,
+          ),
+          SizedBox(width: ClTokens.space4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClSkeletonBox(width: 170, height: 15, radius: 7),
+                SizedBox(height: 8),
+                ClSkeletonBox(width: 130, height: 12, radius: 6),
+                SizedBox(height: 10),
+                ClSkeletonBox(width: 72, height: 22, radius: 8),
+              ],
+            ),
           ),
         ],
       ),
     );
+  }
+}
 
-    if (confirmed == true) {
-      try {
-        final apiClient = ref.read(apiClientNotifierProvider);
-        final res = await apiClient.dio.post('arzsuite/actividades/cancelar-inscripcion', data: {'inscripcion_id': id});
-        if (res.data['success'] == true) {
-          ref.refresh(familyAgendaProvider);
-          if (mounted) {
-            ToastAlerts.showSuccess(context, 'Reserva cancelada exitosamente');
-          }
-        }
-      } on DioException catch (e) {
-        if (mounted) {
-          String serverError = 'Error desconocido';
-          if (e.response?.data is Map && e.response?.data['message'] != null) {
-            serverError = e.response!.data['message'];
-          } else {
-            serverError = e.message ?? e.toString();
-          }
-          ToastAlerts.showError(context, serverError);
-        }
-      } catch (e) {
-        if (mounted) {
-          ToastAlerts.showError(context, 'Error al cancelar: $e');
-        }
+// =============================================================================
+// 04 · RECORRIDO: MIS CLASES (Pantallas 4.1 y 4.2)
+// =============================================================================
+
+class MisClasesScreen extends ConsumerStatefulWidget {
+  const MisClasesScreen({super.key});
+
+  @override
+  ConsumerState<MisClasesScreen> createState() => _MisClasesScreenState();
+}
+
+class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
+  String _selectedMemberFilter = 'ME'; // 'ME', 'ALL', o socioId
+  String _periodSegment = 'Próximas'; // 'Próximas' | 'Pasadas'
+  late DateTime _selectedDay;
+  bool _didInitialAutoSelectDay = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _selectedDay = DateTime(now.year, now.month, now.day);
+  }
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  static String _dayKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String _formatDayEyebrow(DateTime d, DateTime today) {
+    const weekdays = [
+      'LUNES',
+      'MARTES',
+      'MIÉRCOLES',
+      'JUEVES',
+      'VIERNES',
+      'SÁBADO',
+      'DOMINGO',
+    ];
+    const months = [
+      'ENERO',
+      'FEBRERO',
+      'MARZO',
+      'ABRIL',
+      'MAYO',
+      'JUNIO',
+      'JULIO',
+      'AGOSTO',
+      'SEPTIEMBRE',
+      'OCTUBRE',
+      'NOVIEMBRE',
+      'DICIEMBRE',
+    ];
+    final wd = weekdays[(d.weekday - 1).clamp(0, 6)];
+    final diff = d.difference(today).inDays;
+    if (diff == 0) return 'HOY · $wd ${d.day}';
+    if (diff == 1) return 'MAÑANA · $wd ${d.day}';
+    if (diff == -1) return 'AYER · $wd ${d.day}';
+    return '$wd ${d.day} DE ${months[(d.month - 1).clamp(0, 11)]}';
+  }
+
+  void _openCarnet(BuildContext context) {
+    final profile = ref.read(profileProvider).valueOrNull;
+    final member = ref.read(authProvider);
+
+    final rawName = profile?.fullname ?? member?.firstName ?? 'Socio';
+    final cleanName = ClFormatters.memberName(rawName);
+    final memberNum =
+        profile?.entityid ?? member?.membershipNumber ?? '1045701';
+    final id = profile?.id.toString() ?? member?.id ?? '1';
+    final roleLabel = (member?.isTitular ?? true) ? 'Socio titular' : 'Asociado';
+
+    showClCarnetSheet(
+      context: context,
+      fullName: cleanName,
+      memberNumber: memberNum,
+      roleLabel: roleLabel,
+      qrWidget: QrImageView(
+        data: 'MEMBER:$memberNum:$id',
+        version: QrVersions.auto,
+        size: 210,
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
+
+  void _syncSelectedDayToNearestClass(
+    List<FamilyAgendaItem> items,
+    List<DateTime> stripDays,
+  ) {
+    if (items.isEmpty) return;
+    final hasOnCurrent = items.any((it) {
+      final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+      return _sameDay(d, _selectedDay);
+    });
+    if (hasOnCurrent) return;
+
+    for (final day in stripDays) {
+      final match = items.any((it) {
+        final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+        return _sameDay(d, day);
+      });
+      if (match) {
+        setState(() => _selectedDay = day);
+        return;
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final currentMember = ref.watch(authProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
     final agendaAsync = ref.watch(familyAgendaProvider);
-    final currentMember = widget.currentMember;
+    final myId = profile?.id.toString() ?? currentMember?.id ?? '';
 
-    return agendaAsync.when(
-      data: (items) {
-        if (items.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                'No hay actividades inscritas.',
-                style: TextStyle(color: AppTheme.neutral500, fontStyle: FontStyle.italic),
-              ),
-            ),
-          );
-        }
+    final now = DateTime.now();
+    final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+    final today = DateTime(now.year, now.month, now.day);
+    final List<DateTime> days = _periodSegment == 'Próximas'
+        ? List.generate(14, (i) => today.add(Duration(days: i)))
+        : List.generate(14, (i) => today.subtract(Duration(days: i)))
+            .reversed
+            .toList();
 
-        final canManageFamily = (currentMember?.isTitular ?? false) || (currentMember?.hasPermission('manage_family') ?? false);
-        final canViewFamilyAgenda = canManageFamily || (currentMember?.hasPermission('dashboard.agenda.view_all') ?? false);
-        final myId = currentMember?.id ?? '';
-
-        // Extract unique members
-        final Map<String, String> membersMap = {};
-        for (var item in items) {
-           if (item.personName.isNotEmpty && item.socioId.isNotEmpty) {
-               membersMap[item.socioId] = item.personName;
-           }
-        }
-
-        // Apply filtering
-        List<FamilyAgendaItem> filteredItems = items;
-        if (!canViewFamilyAgenda) {
-          // If not manager, force ONLY own items
-          filteredItems = items.where((i) => i.socioId == myId).toList();
-        } else {
-          // Manager filtering
-          if (_selectedSocioId == 'ME') {
-             filteredItems = items.where((i) => i.socioId == myId).toList();
-          } else if (_selectedSocioId != 'ALL') {
-             filteredItems = items.where((i) => i.socioId == _selectedSocioId).toList();
-          }
-        }
-
-        final today = DateTime.now();
-        final startOfToday = DateTime(today.year, today.month, today.day);
-        
-        // Find Monday of this week
-        final startOfThisWeek = startOfToday.subtract(Duration(days: startOfToday.weekday - 1));
-
-        // Generate 8 weeks
-        final weeks = List.generate(8, (i) => startOfThisWeek.add(Duration(days: i * 7)));
-
-        // Determine active date (we will store the start of the week in _selectedDate instead of a specific day)
-        DateTime activeWeekStart = _selectedDate ?? startOfThisWeek;
-        // make sure activeWeekStart is a Monday
-        activeWeekStart = activeWeekStart.subtract(Duration(days: activeWeekStart.weekday - 1));
-        
-        final activeWeekEnd = activeWeekStart.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59));
-
-        // Filter by active week
-        filteredItems = filteredItems.where((item) {
-          final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
-          return eventDate.isAfter(activeWeekStart.subtract(const Duration(seconds: 1))) && 
-                 eventDate.isBefore(activeWeekEnd.add(const Duration(seconds: 1)));
-        }).toList();
-
-        // Sort items by timestamp ascending
-        filteredItems.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-        
-        final List<Widget> agendaWidgets = [];
-        String lastDateStr = '';
-        final monthsEsShort = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        final daysEs = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-
-        agendaWidgets.add(
-          SizedBox(
-            height: 56, // slightly higher for shadows
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              itemCount: weeks.length,
-              itemBuilder: (context, index) {
-                final weekStart = weeks[index];
-                final weekEnd = weekStart.add(const Duration(days: 6));
-                final isSelected = isSameDay(weekStart, activeWeekStart);
-                
-                String label;
-                if (index == 0) {
-                  label = 'Esta semana';
-                } else if (index == 1) {
-                  label = 'Próxima semana';
-                } else {
-                  label = '${weekStart.day} ${monthsEsShort[weekStart.month - 1]} - ${weekEnd.day} ${monthsEsShort[weekEnd.month - 1]}';
-                }
-
-                Widget content;
-                if (index == 0) {
-                  content = Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.calendar_month_rounded, size: 16, color: isSelected ? Colors.white : Colors.grey.shade600),
-                      const SizedBox(width: 6),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          color: isSelected ? Colors.white : Colors.grey.shade700,
-                          letterSpacing: isSelected ? 0.3 : 0,
-                        ),
-                      ),
-                    ],
-                  );
-                } else {
-                  content = Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                      color: isSelected ? Colors.white : Colors.grey.shade700,
-                      letterSpacing: isSelected ? 0.3 : 0,
-                    ),
-                  );
-                }
-
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _selectedDate = weekStart;
-                    });
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOutCubic,
-                    margin: const EdgeInsets.only(right: 12, bottom: 8, top: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: isSelected ? AppTheme.primaryColor : Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: isSelected ? Colors.transparent : Colors.grey.shade200,
-                        width: 1,
-                      ),
-                      boxShadow: isSelected
-                          ? [
-                              BoxShadow(
-                                color: AppTheme.primaryColor.withValues(alpha: 0.35),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              )
-                            ]
-                          : [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.03),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
-                              )
-                            ],
-                    ),
-                    child: content,
-                  ),
-                );
-              },
-            ),
+    return MainLayout(
+      activeIndex: 1,
+      child: agendaAsync.when(
+        loading: () => ListView(
+          padding: const EdgeInsets.fromLTRB(
+            ClTokens.marginCompact,
+            ClTokens.space2,
+            ClTokens.marginCompact,
+            ClTokens.bottomBarClearance,
           ),
-        );
-        agendaWidgets.add(const SizedBox(height: 24));
-
-        // Filter chips (Only for Manager or people with permission, and if there is more than 1 member active in agenda)
-        if (canViewFamilyAgenda && membersMap.length > 1) {
-          agendaWidgets.add(
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-              decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark ? AppTheme.neutral900 : Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? AppTheme.neutral800 : AppTheme.neutral200),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _selectedSocioId,
-                  isExpanded: true,
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.primaryColor),
-                  dropdownColor: Theme.of(context).brightness == Brightness.dark ? AppTheme.neutral900 : Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  style: TextStyle(
-                    color: Theme.of(context).brightness == Brightness.dark ? Colors.white : AppTheme.neutral800,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
-                  items: [
-                    const DropdownMenuItem(
-                      value: 'ME',
-                      child: Text('Mis Actividades'),
-                    ),
-                    const DropdownMenuItem(
-                      value: 'ALL',
-                      child: Text('Todos los familiares'),
-                    ),
-                    ...membersMap.entries.where((e) => e.key != myId).map((entry) {
-                      final n = entry.value.split(' ').first;
-                      final capitalized = n.isEmpty ? n : n[0].toUpperCase() + n.substring(1).toLowerCase();
-                      return DropdownMenuItem(
-                        value: entry.key,
-                        child: Text('Actividades de $capitalized'),
-                      );
-                    }),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() {
-                        _selectedSocioId = val;
-                      });
-                    }
-                  },
-                ),
+          children: const [
+            SizedBox(height: ClTokens.topAppBarMainHeight),
+            SizedBox(height: ClTokens.space4),
+            ClSkeletonBox(width: 150, height: 28, radius: 8),
+            SizedBox(height: ClTokens.space4),
+            Row(
+              children: [
+                ClSkeletonBox(width: 72, height: 40, radius: 999),
+                SizedBox(width: ClTokens.space3),
+                ClSkeletonBox(width: 126, height: 40, radius: 999),
+              ],
+            ),
+            SizedBox(height: ClTokens.space4),
+            ClSkeletonBox(height: 48, radius: 999),
+            SizedBox(height: ClTokens.space4),
+            ClSkeletonBox(height: 64, radius: 16),
+            SizedBox(height: ClTokens.space5),
+            _ClassCardSkeleton(),
+            SizedBox(height: ClTokens.space4),
+            _ClassCardSkeleton(),
+          ],
+        ),
+        error: (_, __) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: ClTokens.space2),
+            ClMainTopBar(onCarnetTap: () => _openCarnet(context)),
+            const Padding(
+              padding: EdgeInsets.all(ClTokens.marginCompact),
+              child: ClBanner(
+                title: 'No pudimos cargar tu agenda',
+                message: 'Revisa tu conexión e intenta más tarde.',
+                variant: ClBannerVariant.error,
               ),
             ),
-          );
-          agendaWidgets.add(const SizedBox(height: 16));
-        }
+          ],
+        ),
+        data: (items) {
+          final Map<String, String> familyMap = {};
+          for (final it in items) {
+            if (it.socioId.isNotEmpty && it.personName.isNotEmpty) {
+              familyMap[it.socioId] = ClFormatters.memberName(it.personName);
+            }
+          }
 
-        if (filteredItems.isEmpty) {
-          agendaWidgets.add(
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 40.0, horizontal: 20.0),
-              margin: const EdgeInsets.only(top: 16),
-              decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark ? AppTheme.neutral900 : Colors.grey.shade50,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? AppTheme.neutral800 : Colors.grey.shade200),
-              ),
+          // 1. Filtrar por integrante ("Mías", "Toda la familia", o familiar)
+          List<FamilyAgendaItem> memberFiltered = items;
+          if (_selectedMemberFilter == 'ME' && myId.isNotEmpty) {
+            final mine = items.where((i) => i.socioId == myId).toList();
+            if (mine.isNotEmpty || familyMap.containsKey(myId)) {
+              memberFiltered = mine;
+            }
+          } else if (_selectedMemberFilter != 'ALL' &&
+              _selectedMemberFilter != 'ME') {
+            memberFiltered = items
+                .where((i) => i.socioId == _selectedMemberFilter)
+                .toList();
+          }
+
+          // 2. Filtrar por periodo ("Próximas" vs "Pasadas")
+          final List<FamilyAgendaItem> periodFiltered =
+              _periodSegment == 'Próximas'
+                  ? memberFiltered
+                      .where((i) => i.timestamp >= nowSec - 3600)
+                      .toList()
+                  : memberFiltered
+                      .where((i) => i.timestamp < nowSec - 3600)
+                      .toList();
+
+          // Auto-seleccionar el primer día con clase al abrir por primera vez
+          if (!_didInitialAutoSelectDay && periodFiltered.isNotEmpty) {
+            _didInitialAutoSelectDay = true;
+            final hasToday = periodFiltered.any((it) {
+              final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+              return _sameDay(d, _selectedDay);
+            });
+            if (!hasToday) {
+              for (final d in days) {
+                final match = periodFiltered.any((it) {
+                  final itDate =
+                      DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+                  return _sameDay(itDate, d);
+                });
+                if (match) {
+                  _selectedDay = d;
+                  break;
+                }
+              }
+            }
+          }
+
+          // 3. Días con puntito indicador en el ClDayPicker
+          final Set<String> daysWithClass = {};
+          for (final it in periodFiltered) {
+            final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+            daysWithClass.add(_dayKey(d));
+          }
+
+          // 4. Filtrar estrictamente por el día seleccionado y eliminar duplicados exactos
+          final Set<String> seenKeys = {};
+          final List<FamilyAgendaItem> dayClasses = [];
+          for (final it in periodFiltered) {
+            final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+            if (_sameDay(d, _selectedDay)) {
+              final dedupKey =
+                  '${it.id}-${it.socioId}-${it.timestamp}-${it.title}';
+              if (seenKeys.add(dedupKey)) {
+                dayClasses.add(it);
+              }
+            }
+          }
+          dayClasses.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+          return SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: ResponsiveContainer(
+              padding: 0,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.event_busy_rounded, size: 48, color: Colors.grey.shade300),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Semana Libre',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.grey.shade600,
-                    ),
+                  const SizedBox(height: ClTokens.space2),
+                  // Barra superior principal con placa del logo y QR (Hood 4.1 / 4.2)
+                  ClMainTopBar(
+                    onCarnetTap: () => _openCarnet(context),
+                    extraActions: Navigator.of(context).canPop()
+                        ? [
+                            ClIconButton(
+                              icon: Icons.arrow_back_rounded,
+                              semanticLabel: 'Regresar',
+                              onPressed: () => Navigator.of(context).maybePop(),
+                            ),
+                            const SizedBox(width: ClTokens.space2),
+                          ]
+                        : null,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'No tienes actividades programadas para estos días.', 
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.grey.shade500, 
-                      fontSize: 13
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      ClTokens.marginCompact,
+                      ClTokens.space4,
+                      ClTokens.marginCompact,
+                      ClTokens.bottomBarClearance,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Mis clases',
+                          style: tt.headlineLarge?.copyWith(color: cs.onSurface),
+                        ),
+                        const SizedBox(height: ClTokens.space4),
+                        // Filtros por persona ("Mías", "Toda la familia", familiares)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              ClFilterChip(
+                                label: 'Mías',
+                                selected: _selectedMemberFilter == 'ME',
+                                onTap: () {
+                                  setState(() => _selectedMemberFilter = 'ME');
+                                  final nextList = myId.isNotEmpty
+                                      ? items
+                                          .where((i) => i.socioId == myId)
+                                          .toList()
+                                      : items;
+                                  _syncSelectedDayToNearestClass(nextList, days);
+                                },
+                              ),
+                              const SizedBox(width: ClTokens.space3),
+                              ClFilterChip(
+                                label: 'Toda la familia',
+                                selected: _selectedMemberFilter == 'ALL',
+                                onTap: () {
+                                  setState(() => _selectedMemberFilter = 'ALL');
+                                  _syncSelectedDayToNearestClass(items, days);
+                                },
+                              ),
+                              ...familyMap.entries
+                                  .where((e) => e.key != myId)
+                                  .map((entry) {
+                                final first = entry.value.split(' ').first;
+                                return Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: ClTokens.space3,
+                                  ),
+                                  child: ClFilterChip(
+                                    label: first,
+                                    selected:
+                                        _selectedMemberFilter == entry.key,
+                                    onTap: () {
+                                      setState(
+                                        () => _selectedMemberFilter = entry.key,
+                                      );
+                                      final famItems = items
+                                          .where((i) => i.socioId == entry.key)
+                                          .toList();
+                                      _syncSelectedDayToNearestClass(
+                                        famItems,
+                                        days,
+                                      );
+                                    },
+                                  ),
+                                );
+                              }),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: ClTokens.space4),
+                        // Selector segmentado ("Próximas" / "Pasadas")
+                        ClSegmentedControl<String>(
+                          values: const ['Próximas', 'Pasadas'],
+                          selected: _periodSegment,
+                          labelBuilder: (s) => s,
+                          onChanged: (val) {
+                            setState(() {
+                              _periodSegment = val;
+                              _selectedDay = today;
+                            });
+                            final nextDays = val == 'Próximas'
+                                ? List.generate(
+                                    14,
+                                    (i) => today.add(Duration(days: i)),
+                                  )
+                                : List.generate(
+                                    14,
+                                    (i) => today.subtract(Duration(days: i)),
+                                  );
+                            final segItems = val == 'Próximas'
+                                ? memberFiltered
+                                    .where((i) => i.timestamp >= nowSec - 3600)
+                                    .toList()
+                                : memberFiltered
+                                    .where((i) => i.timestamp < nowSec - 3600)
+                                    .toList();
+                            _syncSelectedDayToNearestClass(segItems, nextDays);
+                          },
+                        ),
+                        const SizedBox(height: ClTokens.space5),
+                        // Selector de días (3.8)
+                        ClDayPicker(
+                          days: days,
+                          selectedDay: _selectedDay,
+                          daysWithClasses: daysWithClass,
+                          onDaySelected: (d) => setState(() => _selectedDay = d),
+                        ),
+                        const SizedBox(height: ClTokens.space6),
+                        Text(
+                          _formatDayEyebrow(_selectedDay, today),
+                          style: context.clType.eyebrow.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: ClTokens.space4),
+                        if (dayClasses.isEmpty)
+                          ClCard(
+                            padding: const EdgeInsets.all(ClTokens.space6),
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: context.clColors.accentContainer,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.event_available_outlined,
+                                    color: context.clColors.accent,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(height: ClTokens.space4),
+                                Text(
+                                  _periodSegment == 'Pasadas'
+                                      ? 'Sin clases registradas en este día'
+                                      : 'No tienes clases este día',
+                                  textAlign: TextAlign.center,
+                                  style: tt.titleSmall?.copyWith(
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  daysWithClass.isNotEmpty
+                                      ? 'Toca uno de los días marcados con punto para ver tus sesiones programadas.'
+                                      : 'Hay actividades con lugares disponibles en Hermes y Glaciar.',
+                                  textAlign: TextAlign.center,
+                                  style: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                if (_periodSegment == 'Próximas' &&
+                                    daysWithClass.isEmpty) ...[
+                                  const SizedBox(height: ClTokens.space5),
+                                  SizedBox(
+                                    height: ClTokens.buttonHeightCompact,
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        Navigator.of(context).pushReplacement(
+                                          PageRouteBuilder(
+                                            pageBuilder: (_, __, ___) =>
+                                                const ActivitiesDashboardView(),
+                                            transitionDuration: Duration.zero,
+                                          ),
+                                        );
+                                      },
+                                      child: const Text('Ver actividades'),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          )
+                        else
+                          ...dayClasses.map((item) {
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.only(bottom: ClTokens.space4),
+                              child: _ClassListCard(
+                                item: item,
+                                showPersonBadge: _selectedMemberFilter != 'ME',
+                                isCurrentUser:
+                                    myId.isNotEmpty && item.socioId == myId,
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          _ClassDetailScreen(item: item),
+                                    ),
+                                  );
+                                },
+                              ),
+                            );
+                          }),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
           );
-        } else {
-          for (var item in filteredItems) {
-            final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
-            final eventStartOfDay = DateTime(eventDate.year, eventDate.month, eventDate.day);
-            
-            String dateStr;
-            if (eventStartOfDay == startOfToday) {
-              dateStr = 'Hoy';
-            } else if (eventStartOfDay == startOfToday.add(const Duration(days: 1))) {
-              dateStr = 'Mañana';
-            } else {
-              dateStr = '${daysEs[eventDate.weekday - 1]}, ${eventDate.day} de ${monthsEsShort[eventDate.month - 1]}';
-            }
-
-            if (dateStr != lastDateStr) {
-              agendaWidgets.add(
-                Padding(
-                  padding: const EdgeInsets.only(top: 8.0, bottom: 12.0),
-                  child: Text(
-                    dateStr.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.neutral600,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                ),
-              );
-              lastDateStr = dateStr;
-            }
-
-            final color = _parseColor(item.colorHex);
-            final icon = _parseIcon(item.icon);
-
-            agendaWidgets.add(
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _buildAgendaItem(
-                  context: context,
-                  time: item.timeBlock,
-                  duration: item.durationStr,
-                  title: item.title,
-                  subtitle: item.lugarSeleccionado != null && item.lugarSeleccionado!.isNotEmpty 
-                      ? '${item.subtitle}: ${item.lugarSeleccionado}' 
-                      : item.subtitle,
-                  person: canManageFamily && _selectedSocioId == 'ALL' ? item.personName : '', 
-                  icon: icon,
-                  color: color,
-                  isMatch: item.isMatch,
-                  onCancel: !item.isMatch ? () => _cancelar(context, item.id, item.title) : null,
-                ),
-              ),
-            );
-          }
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: agendaWidgets,
-        );
-      },
-      loading: () => const Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 32),
-          child: CircularProgressIndicator(color: AppTheme.primaryColor),
-        ),
-      ),
-      error: (e, st) => Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: Text('Error cargando agenda', style: TextStyle(color: AppTheme.dangerColor)),
-        ),
+        },
       ),
     );
   }
+}
 
+// =============================================================================
+// 4.3 DETALLE DE CLASE Y 4.4 HOJA INFERIOR DE CONFIRMACIÓN PARA CANCELAR
+// =============================================================================
 
-  Color _parseColor(String? hex) {
-    if (hex == null || hex.isEmpty) return AppTheme.primaryColor;
+class _ClassDetailScreen extends ConsumerStatefulWidget {
+  final FamilyAgendaItem item;
+
+  const _ClassDetailScreen({required this.item});
+
+  @override
+  ConsumerState<_ClassDetailScreen> createState() => _ClassDetailScreenState();
+}
+
+class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
+  bool _isCancelling = false;
+
+  Future<void> _confirmAndCancel(bool isMine) async {
+    final item = widget.item;
+    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(item.title);
+    final startTime = HomeView._extractStartTime(item.timeBlock);
+    final personFirst = ClFormatters.memberName(item.personName).split(' ').first;
+    final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
+    final dayLabel = ClFormatters.friendlyDate(eventDate).toLowerCase();
+
+    final confirmed = await showClConfirmBottomSheet(
+      context: context,
+      title: isMine
+          ? '¿Cancelar tu lugar de $dayLabel?'
+          : '¿Cancelar el lugar de $personFirst de $dayLabel?',
+      description: isMine
+          ? '$cleanTitle, $dayLabel a las $startTime. Tu lugar quedará libre para otro socio. Tu inscripción al grupo sigue activa.'
+          : '$cleanTitle, $dayLabel a las $startTime. Su lugar quedará libre para otro socio. Su inscripción al grupo sigue activa.',
+      safeButtonLabel: isMine ? 'Mantener mi lugar' : 'Mantener su lugar',
+      destructiveButtonLabel: 'Sí, cancelar',
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isCancelling = true);
     try {
-      String formattedHex = hex.replaceAll('#', '');
-      if (formattedHex.length == 6) {
-        formattedHex = 'FF$formattedHex';
+      final apiClient = ref.read(apiClientNotifierProvider);
+      final res = await apiClient.dio.post(
+        'arzsuite/actividades/cancelar-inscripcion',
+        data: {'inscripcion_id': item.id},
+      );
+      if (res.data['success'] == true) {
+        ref.invalidate(familyAgendaProvider);
+        if (mounted) {
+          ToastAlerts.showSuccess(
+            context,
+            'Lugar de $personFirst cancelado',
+          );
+          Navigator.of(context).pop();
+        }
       }
-      return Color(int.parse(formattedHex, radix: 16));
-    } catch (_) {
-      return AppTheme.primaryColor;
+    } on DioException catch (e) {
+      if (mounted) {
+        final msg = e.response?.data is Map && e.response?.data['message'] != null
+            ? e.response!.data['message'].toString()
+            : 'No pudimos cancelar tu lugar. Revisa tu conexión.';
+        ToastAlerts.showError(context, msg);
+      }
+    } finally {
+      if (mounted) setState(() => _isCancelling = false);
     }
   }
 
-  IconData _parseIcon(String? iconName) {
-    switch (iconName) {
-      case 'pool_rounded':
-      case 'pool':
-        return Icons.pool_rounded;
-      case 'sports_soccer_rounded':
-      case 'sports_soccer':
-        return Icons.sports_soccer_rounded;
-      case 'sports_tennis_rounded':
-      case 'sports_tennis':
-        return Icons.sports_tennis_rounded;
-      case 'sports_basketball_rounded':
-      case 'sports_basketball':
-        return Icons.sports_basketball_rounded;
-      case 'fitness_center_rounded':
-      case 'fitness_center':
-        return Icons.fitness_center_rounded;
-      case 'self_improvement_rounded':
-      case 'self_improvement':
-        return Icons.self_improvement_rounded;
-      default:
-        return Icons.event_rounded;
+  Future<void> _openMaps() async {
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=Centro+Libanes+CDMX',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
   }
 
-  Widget _buildAgendaItem({
-    required BuildContext context,
-    required String time,
-    required String duration,
-    required String title,
-    required String subtitle,
-    required String person,
-    required IconData icon,
-    required Color color,
-    bool isMatch = false,
-    VoidCallback? onCancel,
-  }) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? AppTheme.neutral900 : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 8),
-          ),
-        ],
-        border: Border.all(color: isDark ? AppTheme.neutral800 : color.withValues(alpha: 0.15)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, color: color, size: 24),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Future<void> _addToCalendar(
+    String cleanTitle,
+    String cleanLocation,
+    DateTime startDate,
+  ) async {
+    final endDate = startDate.add(const Duration(hours: 1));
+    String fmt(DateTime d) {
+      final u = d.toUtc();
+      return '${u.year.toString().padLeft(4, '0')}'
+          '${u.month.toString().padLeft(2, '0')}'
+          '${u.day.toString().padLeft(2, '0')}T'
+          '${u.hour.toString().padLeft(2, '0')}'
+          '${u.minute.toString().padLeft(2, '0')}00Z';
+    }
+
+    final uri = Uri.https(
+      'calendar.google.com',
+      '/calendar/render',
+      {
+        'action': 'TEMPLATE',
+        'text': '$cleanTitle · Centro Libanés',
+        'dates': '${fmt(startDate)}/${fmt(endDate)}',
+        'location': cleanLocation,
+        'details': 'Clase reservada desde la app de Centro Libanés.',
+      },
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  static String _practicalBringHint(String cleanTitle) {
+    final lower = cleanTitle.toLowerCase();
+    if (lower.contains('natación') ||
+        lower.contains('natacion') ||
+        lower.contains('aqua') ||
+        lower.contains('nado')) {
+      return 'Traje de baño, gorra y goggles.';
+    }
+    if (lower.contains('danza') ||
+        lower.contains('baile') ||
+        lower.contains('árabe')) {
+      return 'Ropa cómoda y calzado adecuado para salón.';
+    }
+    if (lower.contains('pilates') || lower.contains('yoga')) {
+      return 'Ropa cómoda, calcetines antiderrapantes e hidratación.';
+    }
+    if (lower.contains('tenis') || lower.contains('pádel')) {
+      return 'Raqueta o pala, tenis de cancha e hidratación.';
+    }
+    return 'Ropa deportiva cómoda, toalla e hidratación.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final item = widget.item;
+    final currentMember = ref.watch(authProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final myId = profile?.id.toString() ?? currentMember?.id ?? '';
+    final isMine = myId.isEmpty || item.socioId == myId;
+
+    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(item.title);
+    final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
+    final dateStr = ClFormatters.friendlyDate(eventDate);
+    final timeStr = item.timeRange?.isNotEmpty == true
+        ? item.timeRange!
+        : HomeView._extractStartTime(item.timeBlock);
+    final rawSub = item.subtitle.replaceAll(' - ', ', ');
+    final cleanLocation = ClFormatters.location(
+      item.lugarSeleccionado?.isNotEmpty == true
+          ? '$rawSub · ${item.lugarSeleccionado}'
+          : rawSub,
+    );
+    final personFull = ClFormatters.memberName(item.personName);
+    final personFirst = personFull.isNotEmpty ? personFull.split(' ').first : 'socio';
+    final profClean = item.profesorName?.trim().isNotEmpty == true
+        ? ClFormatters.professorName(item.profesorName)
+        : null;
+
+    return Stack(
+      children: [
+        const Positioned.fill(child: ClBackdrop()),
+        Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Stack(
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    ClHeroCover(
+                      height: ClTokens.heroDetailHeight,
+                      image: ApiEndpoints.resolveMediaUrl(item.bannerUrl) != null
+                          ? NetworkImage(
+                              ApiEndpoints.resolveMediaUrl(item.bannerUrl)!,
+                            )
+                          : null,
+                      topBadge: const ClStatusBadge(
+                        label: 'Inscrita',
+                        variant: ClBadgeVariant.success,
+                      ),
+                      title: cleanTitle,
+                      subtitle: '$dateStr · $timeStr',
+                    ),
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: ClDetailTopBar(
+                        title: '',
+                        overPhoto: true,
+                      ),
+                    ),
+                  ],
+                ),
+                Transform.translate(
+                  offset: const Offset(0, -ClTokens.heroOverlapNext),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ClTokens.marginCompact,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
+                        ClCard(
+                          padding: EdgeInsets.zero,
+                          child: Column(
                             children: [
-                              Text(
-                                title,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 16,
-                                  color: isDark ? Colors.white : AppTheme.neutral900,
-                                  letterSpacing: 0.2,
-                                ),
+                              ClListItem(
+                                icon: Icons.location_on_outlined,
+                                overline: 'Dónde',
+                                title: cleanLocation,
+                                actionLabel: 'Cómo llegar',
+                                onTap: _openMaps,
                               ),
-                              if (isMatch)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.redAccent.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Text('OFICIAL', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.redAccent, letterSpacing: 0.5)),
+                              if (profClean != null &&
+                                  profClean != 'Por asignar') ...[
+                                Divider(color: cs.outlineVariant, height: 1),
+                                ClListItem(
+                                  icon: Icons.person_outline_rounded,
+                                  overline: 'Profesor',
+                                  title: profClean,
                                 ),
+                              ],
+                              Divider(color: cs.outlineVariant, height: 1),
+                              ClListItem(
+                                icon: Icons.schedule_rounded,
+                                overline: 'Duración',
+                                title: ClFormatters.duration(item.durationStr),
+                              ),
+                              if (personFull.isNotEmpty) ...[
+                                Divider(color: cs.outlineVariant, height: 1),
+                                ClListItem(
+                                  icon: Icons.people_outline_rounded,
+                                  overline: 'Para',
+                                  title: personFull,
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                        if (onCancel != null)
-                          GestureDetector(
-                            onTap: onCancel,
-                            child: const Padding(
-                              padding: EdgeInsets.only(left: 8.0, bottom: 4.0),
-                              child: Icon(Icons.cancel_outlined, color: Colors.redAccent, size: 22),
+                        const SizedBox(height: ClTokens.space4),
+                        ClBanner(
+                          title: 'Qué llevar',
+                          message: _practicalBringHint(cleanTitle),
+                          variant: ClBannerVariant.practical,
+                        ),
+                        const SizedBox(height: ClTokens.space5),
+                        SizedBox(
+                          height: ClTokens.buttonHeight,
+                          child: OutlinedButton(
+                            onPressed: () => _addToCalendar(
+                              cleanTitle,
+                              cleanLocation,
+                              eventDate,
                             ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(Icons.location_on_rounded, size: 14, color: AppTheme.neutral400),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            subtitle,
-                            style: TextStyle(fontSize: 13, color: AppTheme.neutral500, fontWeight: FontWeight.w500),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            child: const Text('Agregar a mi calendario'),
                           ),
                         ),
+                        const SizedBox(height: ClTokens.space3),
+                        if (!item.isMatch) ...[
+                          Center(
+                            child: TextButton(
+                              onPressed: _isCancelling
+                                  ? null
+                                  : () => _confirmAndCancel(isMine),
+                              child: Text(
+                                _isCancelling
+                                    ? 'Cancelando...'
+                                    : (isMine
+                                        ? 'Cancelar mi lugar de hoy'
+                                        : 'Cancelar el lugar de $personFirst'),
+                                style: tt.labelLarge?.copyWith(color: cs.error),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: ClTokens.space8),
                       ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// 2.4 AVISOS
+// =============================================================================
+
+class _AvisosScreen extends StatelessWidget {
+  const _AvisosScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
+    return Stack(
+      children: [
+        const Positioned.fill(child: ClBackdrop()),
+        Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: const ClDetailTopBar(title: 'Avisos'),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              ClTokens.marginCompact,
+              ClTokens.space4,
+              ClTokens.marginCompact,
+              ClTokens.space8,
+            ),
+            children: [
+              Text(
+                'HOY',
+                style: context.clType.eyebrow.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: ClTokens.space3),
+              ClCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    const ClListItem(
+                      icon: Icons.monitor_heart_outlined,
+                      title: 'Tus resultados ya están disponibles',
+                      subtitle: 'Servicio médico del club · Reciente',
+                    ),
+                    Divider(color: cs.outlineVariant, height: 1),
+                    const ClListItem(
+                      icon: Icons.calendar_today_outlined,
+                      title: 'Recordatorio de actividades',
+                      subtitle: 'Revisa tus horarios confirmados de esta semana',
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          // Bottom section with time and person
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isDark ? AppTheme.neutral800 : AppTheme.neutral50,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                // Time
-                Icon(Icons.access_time_rounded, size: 16, color: color),
-                const SizedBox(width: 6),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    time.replaceAll('\n', ' • ') + ' ($duration hrs)', 
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      color: isDark ? Colors.white : AppTheme.neutral800,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                // Person
-                if (person.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: Text(
-                      person,
-                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppTheme.neutral600),
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  CircleAvatar(
-                    radius: 12,
-                    backgroundColor: AppTheme.neutral200,
-                    child: const Icon(Icons.person, size: 14, color: AppTheme.neutral600),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
-class _TournamentsListWidget extends ConsumerWidget {
-  const _TournamentsListWidget();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tournamentsAsync = ref.watch(tournamentsProvider);
-    final currentMember = ref.watch(authProvider);
-    
-    return tournamentsAsync.when(
-      data: (tournaments) {
-        final inscribedTournaments = tournaments.where((t) => t.isUserInscribed).toList();
-
-        if (inscribedTournaments.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(AppTheme.spacingLarge),
-            child: Center(
-              child: Text(
-                "Aún no estás inscrito en ningún torneo.",
-                style: TextStyle(color: AppTheme.neutral500),
-              ),
-            ),
-          );
-        }
-
-        return Column(
-          children: [
-            ...inscribedTournaments.map((tournament) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: AppTheme.spacingMedium),
-                child: PremiumTournamentCard(
-                  tournament: tournament,
-                  title: tournament.nombre,
-                  activityName: tournament.actividadNombre ?? 'Disciplina general',
-                  schedule: '${tournament.fechaInicio ?? 'Pronto'} al ${tournament.fechaFin ?? 'Por definir'}',
-                  accentColor: Colors.deepPurple,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => TournamentMyDetailView(tournament: tournament)),
-                    );
-                  },
-                ),
-              );
-            }),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const TournamentsDashboardView()),
-                  );
-                },
-                icon: const Icon(Icons.emoji_events_rounded),
-                label: const Text('Entrar al Catálogo Extendido', style: TextStyle(fontWeight: FontWeight.w900)),
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  backgroundColor: Colors.deepPurple,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 0,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        );
-      },
-      loading: () => const Padding(
-        padding: EdgeInsets.all(40.0),
-        child: Center(child: CircularProgressIndicator(color: Colors.deepPurple)),
-      ),
-      error: (_, __) => const SizedBox(),
+        ),
+      ],
     );
   }
 }

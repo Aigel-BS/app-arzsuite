@@ -1,0 +1,110 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.karlopay",
+    "module": "karlopay-android",
+    "version": "0.3.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.14.4"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "com.karlopay",
+          "module": "shared",
+          "version": {
+            "requires": "0.3.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "karlopay-android-0.3.0.aar",
+          "url": "karlopay-android-0.3.0.aar",
+          "size": 998,
+          "sha512": "02d32605122aa7641c82e14626921e2b0f7dd122cf17839082063f085782d3c6beb5be4ad1e4cb050be5a3f971072d48d0ae59119c6838e530d67eafe965a75b",
+          "sha256": "ca904578e84eff45aaef6d7d126784572ddf428340e39850a89b7df3210d0e68",
+          "sha1": "3899772f87d206437f2631b998bcb46d7ee3abe8",
+          "md5": "3443c6afe9526f2b08eeb6826cbd068f"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "com.karlopay",
+          "module": "shared",
+          "version": {
+            "requires": "0.3.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "karlopay-android-0.3.0.aar",
+          "url": "karlopay-android-0.3.0.aar",
+          "size": 998,
+          "sha512": "02d32605122aa7641c82e14626921e2b0f7dd122cf17839082063f085782d3c6beb5be4ad1e4cb050be5a3f971072d48d0ae59119c6838e530d67eafe965a75b",
+          "sha256": "ca904578e84eff45aaef6d7d126784572ddf428340e39850a89b7df3210d0e68",
+          "sha1": "3899772f87d206437f2631b998bcb46d7ee3abe8",
+          "md5": "3443c6afe9526f2b08eeb6826cbd068f"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "karlopay-android-0.3.0-sources.jar",
+          "url": "karlopay-android-0.3.0-sources.jar",
+          "size": 1216,
+          "sha512": "0775af8f338655ba9e75eaf237cf33708365b3c3f2cdb9edbe819dc566277b63c3e3b1a038ae7705ddc3ec0c34f565307111204444dc19278871c4be8a7a817b",
+          "sha256": "7d1b75e37872aa6faccc2f64ecf097148ccbe9a57ae2d3a448aad6d81819f0cb",
+          "sha1": "b4e1e7351dab58914be1ac18b4485dea7b90988f",
+          "md5": "468e964a2751fe1ac6f366af88910f62"
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:app_arzsuite/features/events/models/institutional_event.dart';
+import 'package:app_arzsuite/core/network/api_endpoints.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,11 +29,7 @@ class EventDetailBottomSheet extends StatelessWidget {
       } catch (_) {}
     }
 
-    final imageUrl = event.bannerImageUrl != null && event.bannerImageUrl!.isNotEmpty
-        ? (event.bannerImageUrl!.startsWith('http')
-            ? event.bannerImageUrl!
-            : 'https://ecosistema-centro.ddev.site${event.bannerImageUrl}')
-        : null;
+    final imageUrl = ApiEndpoints.resolveMediaUrl(event.bannerImageUrl);
 
     final Color bgColor = isDark ? AppTheme.neutral900 : Colors.white;
     final Color textColor = isDark ? Colors.white : AppTheme.neutral900;
@@ -272,7 +269,9 @@ class EventDetailBottomSheet extends StatelessWidget {
                   ),
                   child: ElevatedButton(
                     onPressed: () async {
-                      final url = Uri.parse('http://localhost:4200/eventos/landing/${event.id}');
+                      final landingUrl = ApiEndpoints.resolveMediaUrl('/eventos/landing/${event.id}');
+                      if (landingUrl == null) return;
+                      final url = Uri.parse(landingUrl);
                       if (await canLaunchUrl(url)) {
                         await launchUrl(url, mode: LaunchMode.externalApplication);
                       }

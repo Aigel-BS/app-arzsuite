@@ -12,6 +12,9 @@ class FamilyAgendaItem {
   final String colorHex;
   final bool isMatch;
   final String? lugarSeleccionado;
+  final String? bannerUrl;
+  final String? profesorName;
+  final String? timeRange;
 
   FamilyAgendaItem({
     required this.id,
@@ -27,6 +30,9 @@ class FamilyAgendaItem {
     required this.colorHex,
     required this.isMatch,
     this.lugarSeleccionado,
+    this.bannerUrl,
+    this.profesorName,
+    this.timeRange,
   });
 
   factory FamilyAgendaItem.fromJson(Map<String, dynamic> json) {
@@ -44,6 +50,9 @@ class FamilyAgendaItem {
       colorHex: json['color_hex'] ?? '#333333',
       isMatch: json['is_match'] ?? false,
       lugarSeleccionado: json['lugar_seleccionado'],
+      bannerUrl: json['banner_url'],
+      profesorName: json['profesor_name'],
+      timeRange: json['time_range'],
     );
   }
 }

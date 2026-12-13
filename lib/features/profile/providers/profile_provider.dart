@@ -1,23 +1,40 @@
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/providers/api_client_notifier.dart';
+import '../../../core/providers/global_providers.dart';
 import '../models/profile_model.dart';
 import '../models/profile_settings_model.dart';
 
 final profileProvider = StateNotifierProvider.autoDispose<ProfileNotifier, AsyncValue<ProfileModel?>>((ref) {
   final apiClient = ref.watch(apiClientNotifierProvider);
-  return ProfileNotifier(apiClient);
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return ProfileNotifier(apiClient, prefs);
 });
 
 class ProfileNotifier extends StateNotifier<AsyncValue<ProfileModel?>> {
   final dynamic _apiClient;
+  final SharedPreferences _prefs;
+  static const _cacheKey = 'cache_profile_json_v1';
 
-  ProfileNotifier(this._apiClient) : super(const AsyncValue.loading()) {
-    fetchProfile();
+  ProfileNotifier(this._apiClient, this._prefs)
+      : super(_loadCached(_prefs)) {
+    fetchProfile(isBackgroundRefresh: state.hasValue && state.value != null);
+  }
+
+  static AsyncValue<ProfileModel?> _loadCached(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(_cacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        return AsyncValue.data(ProfileModel.fromJson(decoded));
+      }
+    } catch (_) {}
+    return const AsyncValue.loading();
   }
 
   Future<void> fetchProfile({bool isBackgroundRefresh = false}) async {
-    if (!isBackgroundRefresh) {
+    if (!isBackgroundRefresh && !(state.hasValue && state.value != null)) {
       state = const AsyncValue.loading();
     }
     if (_apiClient.token == null || _apiClient.token!.isEmpty) {
@@ -32,13 +49,17 @@ class ProfileNotifier extends StateNotifier<AsyncValue<ProfileModel?>> {
       }
       
       if (responseData['success'] == true) {
-        final profile = ProfileModel.fromJson(responseData['data']);
+        final dataMap = Map<String, dynamic>.from(responseData['data']);
+        _prefs.setString(_cacheKey, jsonEncode(dataMap));
+        final profile = ProfileModel.fromJson(dataMap);
         state = AsyncValue.data(profile);
-      } else {
+      } else if (!(state.hasValue && state.value != null)) {
         state = AsyncError(responseData['message'] ?? 'Error desconocido', StackTrace.current);
       }
     } catch (e, st) {
-      state = AsyncError(e, st);
+      if (!(state.hasValue && state.value != null)) {
+        state = AsyncError(e, st);
+      }
     }
   }
 

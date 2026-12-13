@@ -1,30 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import 'package:app_arzsuite/core/network/api_endpoints.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
+import 'package:app_arzsuite/core/utils/cl_formatters.dart';
+import 'package:app_arzsuite/core/widgets/cl_components.dart';
 import 'package:app_arzsuite/core/widgets/responsive_container.dart';
 import 'package:app_arzsuite/core/widgets/main_layout.dart';
+import 'package:app_arzsuite/features/activities/models/activity_model.dart';
 import 'package:app_arzsuite/features/activities/views/activity_subscription_view.dart';
+import 'package:app_arzsuite/features/home/views/home_view.dart';
+import 'package:app_arzsuite/features/profile/providers/profile_provider.dart';
 import '../providers/activities_provider.dart';
 import '../../../core/providers/auth_provider.dart';
-import 'package:app_arzsuite/features/activities/views/mis_reservas_view.dart';
-import 'package:app_arzsuite/features/profile/providers/profile_provider.dart';
 
+/// Recorrido 03 · Actividades (Pantallas 3.1 Catálogo y 3.2 Filtros).
+/// - Mosaicos verticales con foto (`ClPhotoTile` alto 236), corazón de favoritos arriba a la derecha,
+///   píldora de categoría arriba a la izquierda, horario + unidad debajo del título y un solo indicador de estado.
+/// - Hoja de filtros 3.2 con DÍA, HORARIO, PARA y UNIDAD + conteo vivo en el botón: `"Ver N actividades"`.
 class ActivitiesListView extends ConsumerStatefulWidget {
   final bool isSubscribed;
   final bool useLayout;
-  const ActivitiesListView(
-      {super.key, required this.isSubscribed, this.useLayout = true});
+
+  const ActivitiesListView({
+    super.key,
+    required this.isSubscribed,
+    this.useLayout = true,
+  });
 
   @override
   ConsumerState<ActivitiesListView> createState() => _ActivitiesListViewState();
 }
 
 class _ActivitiesListViewState extends ConsumerState<ActivitiesListView> {
-  // Filtros
-  String? _selectedClub;
-  String? _selectedTipo;
-  bool? _tieneCostoFilter;
-  bool _onlyWithSpots = false;
+  final Set<int> _selectedWeekdays = {}; // 1 = Lun ... 6 = Sáb, 7 = Dom
+  String? _selectedTimeSlot; // 'Mañana' | 'Tarde' | 'Noche'
+  String? _selectedAudience; // 'Adultos' | 'Niños' | '60 y más'
+  String? _selectedClub; // 'Hermes' | 'Glaciar' | etc.
+  bool _onlyToday = false;
+  bool _onlyFavorites = false;
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -35,249 +50,542 @@ class _ActivitiesListViewState extends ConsumerState<ActivitiesListView> {
     super.dispose();
   }
 
-  IconData _getIconData(String? iconName) {
-    if (iconName == null) return Icons.sports;
-    switch (iconName) {
-      case 'sports_soccer':
-        return Icons.sports_soccer;
-      case 'pool':
-        return Icons.pool;
-      case 'sports_tennis':
-        return Icons.sports_tennis;
-      case 'self_improvement':
-        return Icons.self_improvement;
-      // Añadir más de ser necesario en el futuro
-      default:
-        return Icons.sports;
-    }
+  int get _sheetFilterCount {
+    int count = 0;
+    if (_selectedWeekdays.isNotEmpty) count++;
+    if (_selectedTimeSlot != null) count++;
+    if (_selectedAudience != null) count++;
+    if (_selectedClub != null) count++;
+    return count;
   }
 
-  Color _getColor(String? colorHex) {
-    if (colorHex == null || colorHex.isEmpty) return const Color(0xFF406EBA);
-    String hexString = colorHex.replaceAll('#', '0xFF');
-    if (hexString.length == 10) {
-      return Color(int.parse(hexString));
-    }
-    return const Color(0xFF406EBA);
-  }
+  bool get _hasAnyFilter =>
+      _sheetFilterCount > 0 || _onlyToday || _onlyFavorites;
 
   void _resetFilters() {
     setState(() {
+      _selectedWeekdays.clear();
+      _selectedTimeSlot = null;
+      _selectedAudience = null;
       _selectedClub = null;
-      _selectedTipo = null;
-      _tieneCostoFilter = null;
-      _onlyWithSpots = false;
+      _onlyToday = false;
+      _onlyFavorites = false;
     });
   }
 
-  String _formatLabel(String text) {
-    if (text.isEmpty) return text;
-    String spaced = text.replaceAll('_', ' ').toLowerCase();
-    return spaced[0].toUpperCase() + spaced.substring(1);
+  void _openCarnet(BuildContext context) {
+    final profile = ref.read(profileProvider).valueOrNull;
+    final member = ref.read(authProvider);
+
+    final rawName = profile?.fullname ?? member?.firstName ?? 'Socio';
+    final cleanName = ClFormatters.memberName(rawName);
+    final memberNum =
+        profile?.entityid ?? member?.membershipNumber ?? '1045701';
+    final id = profile?.id.toString() ?? member?.id ?? '1';
+    final roleLabel = (member?.isTitular ?? true) ? 'Socio titular' : 'Asociado';
+
+    showClCarnetSheet(
+      context: context,
+      fullName: cleanName,
+      memberNumber: memberNum,
+      roleLabel: roleLabel,
+      qrWidget: QrImageView(
+        data: 'MEMBER:$memberNum:$id',
+        version: QrVersions.auto,
+        size: 210,
+        padding: EdgeInsets.zero,
+      ),
+    );
   }
 
-  void _showFilterBottomSheet(BuildContext context, List<dynamic> activities) {
+  static int? _parseStartHour(String horaInicio) {
+    final parts = horaInicio.split(':');
+    if (parts.isEmpty) return null;
+    return int.tryParse(parts.first);
+  }
+
+  static bool _matchesTimeSlot(ActivityModel activity, String slot) {
+    for (final g in activity.grupos) {
+      for (final eq in g.equipos) {
+        for (final h in eq.horarios) {
+          final hour = _parseStartHour(h.horaInicio);
+          if (hour == null) continue;
+          if (slot == 'Mañana' && hour < 12) return true;
+          if (slot == 'Tarde' && hour >= 12 && hour < 18) return true;
+          if (slot == 'Noche' && hour >= 18) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool _matchesAudience(ActivityModel activity, String audience) {
+    if (activity.grupos.isEmpty) return true;
+    for (final g in activity.grupos) {
+      final minA = g.edadMin;
+      final maxA = g.edadMax;
+      if (audience == 'Niños') {
+        if ((maxA != null && maxA <= 17) ||
+            (minA != null && minA < 15 && (maxA == null || maxA <= 17)) ||
+            g.nombre.toLowerCase().contains('infantil') ||
+            g.nombre.toLowerCase().contains('niñ') ||
+            activity.nombre.toLowerCase().contains('infantil')) {
+          return true;
+        }
+      } else if (audience == '60 y más') {
+        if ((minA == null || minA <= 65) && (maxA == null || maxA >= 60)) {
+          return true;
+        }
+      } else if (audience == 'Adultos') {
+        if ((minA == null || minA >= 15 || maxA == null || maxA >= 18) &&
+            !(maxA != null && maxA < 15)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static String _shortCategoryPill(ActivityModel activity) {
+    final lowerName = activity.nombre.toLowerCase();
+    if (lowerName.contains('danza') ||
+        lowerName.contains('baile') ||
+        lowerName.contains('árabe') ||
+        lowerName.contains('arabe') ||
+        lowerName.contains('salsa') ||
+        lowerName.contains('tango') ||
+        lowerName.contains('flamenco') ||
+        lowerName.contains('ballet')) {
+      return 'Danza';
+    }
+    if (lowerName.contains('aqua') ||
+        lowerName.contains('natación') ||
+        lowerName.contains('natacion') ||
+        lowerName.contains('nado')) {
+      return 'Acuáticas';
+    }
+    if (lowerName.contains('francés') ||
+        lowerName.contains('frances') ||
+        lowerName.contains('inglés') ||
+        lowerName.contains('ingles') ||
+        lowerName.contains('idioma')) {
+      return 'Idiomas';
+    }
+    if (lowerName.contains('pilates') ||
+        lowerName.contains('yoga') ||
+        lowerName.contains('tai chi') ||
+        lowerName.contains('medita')) {
+      return 'Bienestar';
+    }
+    if (lowerName.contains('acondicionamiento') ||
+        lowerName.contains('pesas') ||
+        lowerName.contains('funcional') ||
+        lowerName.contains('trx') ||
+        lowerName.contains('spinning') ||
+        lowerName.contains('bikla') ||
+        lowerName.contains('box')) {
+      return 'Fuerza';
+    }
+    if (lowerName.contains('tenis') ||
+        lowerName.contains('pádel') ||
+        lowerName.contains('padel') ||
+        lowerName.contains('squash') ||
+        lowerName.contains('frontón') ||
+        lowerName.contains('fronton') ||
+        lowerName.contains('badminton')) {
+      return 'Raqueta';
+    }
+    switch (activity.tipo) {
+      case 'cultural':
+      case 'arte':
+        return 'Arte';
+      case 'deporte_equipo':
+        return 'Equipo';
+      case 'deporte_individual':
+        return 'Deporte';
+      case 'fitness':
+        return 'Fuerza';
+      case 'recreativa':
+        return 'Club';
+      default:
+        return activity.tipo != null && activity.tipo!.isNotEmpty
+            ? ClFormatters.activityName(activity.tipo!.replaceAll('_', ' '))
+            : 'Club';
+    }
+  }
+
+  static String _buildTileSubtitle(ActivityModel activity) {
+    final Set<int> days = {};
+    String? earliestTime;
+    String? firstArea;
+    for (final g in activity.grupos) {
+      for (final eq in g.equipos) {
+        for (final h in eq.horarios) {
+          if (h.diaSemana >= 1 && h.diaSemana <= 7) {
+            days.add(h.diaSemana);
+          }
+          if (h.horaInicio.length >= 5) {
+            final t = h.horaInicio.substring(0, 5);
+            if (earliestTime == null || t.compareTo(earliestTime) < 0) {
+              earliestTime = t;
+            }
+          }
+          firstArea ??= (h.areaName?.trim().isNotEmpty == true
+              ? h.areaName!.trim()
+              : (h.lugar?.trim().isNotEmpty == true ? h.lugar!.trim() : null));
+        }
+      }
+    }
+
+    const shortDays = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    String? scheduleLine;
+    if (days.isNotEmpty) {
+      final sorted = days.toList()..sort();
+      String daysText;
+      if (sorted.length >= 4 &&
+          sorted.last - sorted.first == sorted.length - 1) {
+        daysText =
+            '${shortDays[sorted.first]} a ${shortDays[sorted.last].toLowerCase()}';
+      } else if (sorted.length == 2) {
+        daysText =
+            '${shortDays[sorted[0]]} y ${shortDays[sorted[1]].toLowerCase()}';
+      } else if (sorted.length == 1) {
+        daysText = shortDays[sorted.first];
+      } else {
+        daysText = sorted.take(3).map((d) => shortDays[d]).join(', ');
+      }
+      scheduleLine =
+          earliestTime != null ? '$daysText · $earliestTime' : daysText;
+    }
+
+    final rawClub = (activity.clubName ?? 'Hermes y Glaciar')
+        .replaceAll('Centro Libanés - ', '')
+        .trim();
+    final locationLine = firstArea != null
+        ? ClFormatters.location(firstArea, unit: rawClub)
+        : ClFormatters.location(rawClub);
+
+    if (scheduleLine != null && scheduleLine.isNotEmpty) {
+      return '$scheduleLine\n$locationLine';
+    }
+    return locationLine;
+  }
+
+  static String _normalizeSearch(String? value) {
+    if (value == null || value.isEmpty) return '';
+    return value
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll('ü', 'u')
+        .trim();
+  }
+
+  List<ActivityModel> _applyFilters(
+    List<ActivityModel> activities, {
+    required Set<int> weekdays,
+    String? timeSlot,
+    String? audience,
+    String? club,
+    required bool onlyToday,
+    required bool onlyFavorites,
+    required Set<int> favoriteIds,
+    required String query,
+    required dynamic profile,
+  }) {
+    final todayWeekday = DateTime.now().weekday;
+    final normQuery = _normalizeSearch(query);
+    final bool anyNameMatchesQuery = normQuery.isNotEmpty &&
+        activities.any((a) => _normalizeSearch(a.nombre).contains(normQuery));
+
+    return activities.where((activity) {
+      final bool hasClubAccess = profile == null ||
+          profile.clubAccess.isEmpty ||
+          profile.clubAccess.contains(activity.clubId);
+      if (!hasClubAccess) return false;
+
+      if (!widget.isSubscribed) {
+        if (onlyFavorites && !favoriteIds.contains(activity.id)) {
+          return false;
+        }
+        if (club != null) {
+          final cleanClub = (activity.clubName ?? '')
+              .replaceAll('Centro Libanés - ', '')
+              .trim();
+          if (cleanClub.toLowerCase() != club.toLowerCase()) return false;
+        }
+        if (onlyToday) {
+          final hasToday = activity.grupos.any((g) => g.equipos.any(
+              (eq) => eq.horarios.any((h) => h.diaSemana == todayWeekday)));
+          if (!hasToday) return false;
+        }
+        if (weekdays.isNotEmpty) {
+          final hasDay = activity.grupos.any((g) => g.equipos.any((eq) =>
+              eq.horarios.any((h) => weekdays.contains(h.diaSemana))));
+          if (!hasDay) return false;
+        }
+        if (timeSlot != null && !_matchesTimeSlot(activity, timeSlot)) {
+          return false;
+        }
+        if (audience != null && !_matchesAudience(activity, audience)) {
+          return false;
+        }
+        if (normQuery.isNotEmpty) {
+          final matchName = _normalizeSearch(activity.nombre).contains(normQuery);
+          final matchProf = activity.grupos.any((g) => g.equipos.any((eq) =>
+              eq.horarios.any((h) =>
+                  _normalizeSearch(h.profesorName).contains(normQuery))));
+
+          // Si el texto buscado coincide con el nombre de una disciplina (ej. "Spinning", "Yoga"),
+          // NO arrastrar otras actividades solo porque se imparten en un salón con ese nombre
+          // (ej. Barre en "Salón de Spinning"). Si el usuario busca un salón/sede (ej. "Alberca", "Salón"),
+          // sí permitir coincidencia por área o club.
+          if (anyNameMatchesQuery) {
+            if (!matchName && !matchProf) return false;
+          } else {
+            final matchDesc =
+                _normalizeSearch(activity.descripcion).contains(normQuery);
+            final matchClub =
+                _normalizeSearch(activity.clubName).contains(normQuery);
+            final matchArea = activity.grupos.any((g) => g.equipos.any((eq) =>
+                eq.horarios.any((h) =>
+                    _normalizeSearch(h.areaName).contains(normQuery) ||
+                    _normalizeSearch(h.lugar).contains(normQuery))));
+            if (!matchName && !matchProf && !matchDesc && !matchClub && !matchArea) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    }).toList();
+  }
+
+  void _showFilterBottomSheet(
+    BuildContext context,
+    List<ActivityModel> activities,
+    dynamic profile,
+    Set<int> favoriteIds,
+  ) {
     final clubs = activities
-        .map((a) => a.clubName as String?)
-        .where((c) => c != null && c.isNotEmpty)
+        .map((a) => a.clubName?.replaceAll('Centro Libanés - ', '').trim())
+        .where((c) => c != null && c.isNotEmpty && c != 'Centro Libanés')
+        .cast<String>()
         .toSet()
         .toList();
-    final tipos = activities
-        .map((a) => a.tipo as String?)
-        .where((t) => t != null && t.isNotEmpty)
-        .toSet()
-        .toList();
+    if (clubs.isEmpty) {
+      clubs.addAll(['Hermes', 'Glaciar']);
+    }
+
+    const dayOptions = <MapEntry<int, String>>[
+      MapEntry(1, 'Lun'),
+      MapEntry(2, 'Mar'),
+      MapEntry(3, 'Mié'),
+      MapEntry(4, 'Jue'),
+      MapEntry(5, 'Vie'),
+      MapEntry(6, 'Sáb'),
+    ];
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppTheme.borderRadiusGlobal)),
-      ),
-      builder: (BottomSheetContext) {
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
         return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: AppTheme.spacingLarge,
-                right: AppTheme.spacingLarge,
-                top: AppTheme.spacingLarge,
-                bottom: MediaQuery.of(context).viewInsets.bottom +
-                    AppTheme.spacingLarge,
+          builder: (ctx, setSheetState) {
+            final cs = Theme.of(ctx).colorScheme;
+            final cl = ctx.clColors;
+            final tt = Theme.of(ctx).textTheme;
+
+            final matchingCount = _applyFilters(
+              activities,
+              weekdays: _selectedWeekdays,
+              timeSlot: _selectedTimeSlot,
+              audience: _selectedAudience,
+              club: _selectedClub,
+              onlyToday: _onlyToday,
+              onlyFavorites: _onlyFavorites,
+              favoriteIds: favoriteIds,
+              query: _searchQuery,
+              profile: profile,
+            ).length;
+
+            return Container(
+              padding: EdgeInsets.fromLTRB(
+                ClTokens.space7,
+                ClTokens.space4,
+                ClTokens.space7,
+                MediaQuery.of(ctx).viewInsets.bottom + ClTokens.space8,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(ClTokens.radiusExtraLarge),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'Filtrar Actividades',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              color: AppTheme.neutral900,
+                      Center(
+                        child: Container(
+                          width: 32,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: cs.outlineVariant,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: ClTokens.space5),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Filtros',
+                            style:
+                                tt.headlineSmall?.copyWith(color: cs.onSurface),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              _resetFilters();
+                              setSheetState(() {});
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 6,
+                                horizontal: 4,
+                              ),
+                              child: Text(
+                                'Limpiar',
+                                style:
+                                    tt.labelMedium?.copyWith(color: cl.accent),
+                              ),
                             ),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
+                      // 1. DÍA (Flujo 3.2)
+                      const SizedBox(height: ClTokens.space5),
+                      Text(
+                        'DÍA',
+                        style: ctx.clType.eyebrow
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: ClTokens.space3),
+                      Wrap(
+                        spacing: ClTokens.space3,
+                        runSpacing: ClTokens.space2,
+                        children: dayOptions.map((d) {
+                          final selected = _selectedWeekdays.contains(d.key);
+                          return ClFilterChip(
+                            label: d.value,
+                            selected: selected,
+                            onTap: () {
+                              setState(() {
+                                if (selected) {
+                                  _selectedWeekdays.remove(d.key);
+                                } else {
+                                  _selectedWeekdays.add(d.key);
+                                }
+                              });
+                              setSheetState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      // 2. HORARIO (Flujo 3.2)
+                      const SizedBox(height: ClTokens.space5),
+                      Text(
+                        'HORARIO',
+                        style: ctx.clType.eyebrow
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: ClTokens.space3),
+                      Wrap(
+                        spacing: ClTokens.space3,
+                        runSpacing: ClTokens.space2,
+                        children: ['Mañana', 'Tarde', 'Noche'].map((slot) {
+                          final selected = _selectedTimeSlot == slot;
+                          return ClFilterChip(
+                            label: slot,
+                            selected: selected,
+                            onTap: () {
+                              setState(() =>
+                                  _selectedTimeSlot = selected ? null : slot);
+                              setSheetState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      // 3. PARA (Flujo 3.2)
+                      const SizedBox(height: ClTokens.space5),
+                      Text(
+                        'PARA',
+                        style: ctx.clType.eyebrow
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: ClTokens.space3),
+                      Wrap(
+                        spacing: ClTokens.space3,
+                        runSpacing: ClTokens.space2,
+                        children:
+                            ['Adultos', 'Niños', '60 y más'].map((audience) {
+                          final selected = _selectedAudience == audience;
+                          return ClFilterChip(
+                            label: audience,
+                            selected: selected,
+                            onTap: () {
+                              setState(() => _selectedAudience =
+                                  selected ? null : audience);
+                              setSheetState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      // 4. UNIDAD (Flujo 3.2)
+                      const SizedBox(height: ClTokens.space5),
+                      Text(
+                        'UNIDAD',
+                        style: ctx.clType.eyebrow
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: ClTokens.space3),
+                      Wrap(
+                        spacing: ClTokens.space3,
+                        runSpacing: ClTokens.space2,
+                        children: clubs.map((club) {
+                          final selected = _selectedClub == club;
+                          return ClFilterChip(
+                            label: club,
+                            selected: selected,
+                            onTap: () {
+                              setState(
+                                  () => _selectedClub = selected ? null : club);
+                              setSheetState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: ClTokens.space7),
+                      SizedBox(
+                        height: ClTokens.buttonHeight,
+                        child: FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: Text(
+                            'Ver $matchingCount ${matchingCount == 1 ? "actividad" : "actividades"}',
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  if (clubs.isNotEmpty) ...[
-                    const SizedBox(height: AppTheme.spacingMedium),
-                    const Text('Sede / Club',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: AppTheme.spacingSmall),
-                    Wrap(
-                      spacing: 8.0,
-                      children: clubs.map((club) {
-                        final isSelected = _selectedClub == club;
-                        return ChoiceChip(
-                          label: Text(club!),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            setSheetState(
-                                () => _selectedClub = selected ? club : null);
-                            setState(
-                                () => _selectedClub = selected ? club : null);
-                          },
-                          selectedColor:
-                              AppTheme.primaryColor.withValues(alpha: 0.2),
-                          labelStyle: TextStyle(
-                            color: isSelected
-                                ? AppTheme.primaryColor
-                                : AppTheme.neutral700,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                  if (tipos.isNotEmpty) ...[
-                    const SizedBox(height: AppTheme.spacingMedium),
-                    const Text('Tipo Categoria',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: AppTheme.spacingSmall),
-                    Wrap(
-                      spacing: 8.0,
-                      children: tipos.map((tipo) {
-                        final isSelected = _selectedTipo == tipo;
-                        return ChoiceChip(
-                          label: Text(_formatLabel(tipo!)),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            setSheetState(
-                                () => _selectedTipo = selected ? tipo : null);
-                            setState(
-                                () => _selectedTipo = selected ? tipo : null);
-                          },
-                          selectedColor:
-                              AppTheme.primaryColor.withValues(alpha: 0.2),
-                          labelStyle: TextStyle(
-                            color: isSelected
-                                ? AppTheme.primaryColor
-                                : AppTheme.neutral700,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                  const SizedBox(height: AppTheme.spacingMedium),
-                  const Text('Costo',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: AppTheme.spacingSmall),
-                  Wrap(
-                    spacing: 8.0,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Todos'),
-                        selected: _tieneCostoFilter == null,
-                        onSelected: (selected) {
-                          if (selected) {
-                            setSheetState(() => _tieneCostoFilter = null);
-                            setState(() => _tieneCostoFilter = null);
-                          }
-                        },
-                      ),
-                      ChoiceChip(
-                        label: const Text('Con Costo'),
-                        selected: _tieneCostoFilter == true,
-                        onSelected: (selected) {
-                          setSheetState(
-                              () => _tieneCostoFilter = selected ? true : null);
-                          setState(
-                              () => _tieneCostoFilter = selected ? true : null);
-                        },
-                      ),
-                      ChoiceChip(
-                        label: const Text('Sin Costo'),
-                        selected: _tieneCostoFilter == false,
-                        onSelected: (selected) {
-                          setSheetState(() =>
-                              _tieneCostoFilter = selected ? false : null);
-                          setState(() =>
-                              _tieneCostoFilter = selected ? false : null);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppTheme.spacingMedium),
-                  SwitchListTile(
-                    title: const Text('Solo actividades con cupo',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    contentPadding: EdgeInsets.zero,
-                    value: _onlyWithSpots,
-                    onChanged: (val) {
-                      setSheetState(() => _onlyWithSpots = val);
-                      setState(() => _onlyWithSpots = val);
-                    },
-                    activeColor: AppTheme.primaryColor,
-                  ),
-                  const SizedBox(height: AppTheme.spacingLarge),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryColor,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                                AppTheme.borderRadiusGlobal)),
-                      ),
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cerrar',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white)),
-                    ),
-                  ),
-                  const SizedBox(height: AppTheme.spacingMedium),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      onPressed: () {
-                        setSheetState(() {
-                          _selectedClub = null;
-                          _selectedTipo = null;
-                          _tieneCostoFilter = null;
-                          _onlyWithSpots = false;
-                        });
-                        _resetFilters();
-                      },
-                      child: const Text('Limpiar Filtros',
-                          style: TextStyle(color: AppTheme.dangerColor)),
-                    ),
-                  ),
-                ],
+                ),
               ),
             );
           },
@@ -286,245 +594,377 @@ class _ActivitiesListViewState extends ConsumerState<ActivitiesListView> {
     );
   }
 
+  String _buildSummaryMeta(int count) {
+    final parts = <String>[
+      '$count ${count == 1 ? "actividad" : "actividades"}',
+    ];
+    if (_onlyFavorites) parts.add('Favoritas');
+    if (_onlyToday) parts.add('Hoy');
+    if (_selectedAudience != null) parts.add(_selectedAudience!);
+    if (_selectedTimeSlot != null) parts.add(_selectedTimeSlot!);
+    if (_selectedClub != null) parts.add(_selectedClub!);
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
-    const Color institutionalBlue = Color(0xFF406EBA);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     final currentMember = ref.watch(authProvider);
     final hasEnrollPermission =
         currentMember?.hasPermission('activities.enroll') ?? false;
-    final profileAsync = ref.watch(profileProvider);
-    final profile = profileAsync.value;
-
+    final profile = ref.watch(profileProvider).valueOrNull;
     final asyncActivities = ref.watch(activitiesProvider);
+    final favoriteIds = ref.watch(favoriteActivityIdsProvider);
 
     final content = SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
       child: ResponsiveContainer(
+        padding: 0,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: AppTheme.spacingLarge),
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingSmall),
-              child: Text(
-                widget.isSubscribed
-                    ? 'Mis Inscripciones'
-                    : 'Catálogo de Actividades',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      color: AppTheme.neutral900,
-                      letterSpacing: -0.5,
-                    ),
-              ),
-            ),
-            if (!widget.isSubscribed) ...[
-              const SizedBox(height: 16),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.spacingSmall),
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (val) {
-                    setState(() {
-                      _searchQuery = val.toLowerCase();
-                    });
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Buscar actividad...',
-                    prefixIcon:
-                        const Icon(Icons.search, color: AppTheme.neutral500),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear,
-                                color: AppTheme.neutral500),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() {
-                                _searchQuery = '';
-                              });
-                            },
-                          )
-                        : IconButton(
-                            icon: Stack(
-                              children: [
-                                const Icon(Icons.filter_list_rounded,
-                                    color: AppTheme.neutral500),
-                                if (_selectedClub != null ||
-                                    _selectedTipo != null ||
-                                    _onlyWithSpots)
-                                  Positioned(
-                                    right: 0,
-                                    top: 0,
-                                    child: Container(
-                                      width: 10,
-                                      height: 10,
-                                      decoration: const BoxDecoration(
-                                        color: AppTheme.primaryColor,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            onPressed: () => asyncActivities.whenData(
-                                (activities) => _showFilterBottomSheet(
-                                    context, activities)),
-                          ),
-                    filled: true,
-                    fillColor: Theme.of(context).brightness == Brightness.dark
-                        ? AppTheme.neutral900
-                        : Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? AppTheme.neutral800
-                              : AppTheme.neutral200),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? AppTheme.neutral800
-                              : AppTheme.neutral200),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide:
-                          const BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    contentPadding:
-                        const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+            if (widget.useLayout && !widget.isSubscribed) ...[
+              const SizedBox(height: ClTokens.space2),
+              // En 3.1 Catálogo, la barra principal lleva el logotipo y Mi Carnet QR
+              ClMainTopBar(
+                onCarnetTap: () => _openCarnet(context),
+                extraActions: [
+                  ClIconButton(
+                    icon: Icons.event_note_rounded,
+                    semanticLabel: 'Mis clases',
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const MisClasesScreen(),
+                        ),
+                      );
+                    },
                   ),
-                ),
+                  const SizedBox(width: ClTokens.space2),
+                ],
               ),
-              const SizedBox(height: 16),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.spacingSmall),
-                child: Row(
-                  children: [
-                    _buildQuickChip('Todas', null),
-                    const SizedBox(width: 8),
-                    _buildQuickChip('Con Costo', true),
-                    const SizedBox(width: 8),
-                    _buildQuickChip('Sin Costo', false),
-                  ],
-                ),
-              ),
+            ] else if (widget.isSubscribed) ...[
+              const ClDetailTopBar(title: 'Mis actividades'),
             ],
-            const SizedBox(height: AppTheme.spacingLarge),
-            asyncActivities.when(
-              data: (activities) {
-                if (activities.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(AppTheme.spacingLarge),
-                    child: Center(
-                        child: Text(
-                            "No hay actividades disponibles en este momento.",
-                            style: TextStyle(color: AppTheme.neutral500))),
-                  );
-                }
-
-                // Aplicar filtros
-                var filteredActivities = activities.where((activity) {
-                  final bool hasClubAccess = profile == null ||
-                      profile.clubAccess.isEmpty ||
-                      profile.clubAccess.contains(activity.clubId);
-                  return hasClubAccess;
-                }).toList();
-
-                if (!widget.isSubscribed) {
-                  filteredActivities = filteredActivities.where((activity) {
-                    if (_selectedClub != null &&
-                        activity.clubName != _selectedClub) return false;
-                    if (_selectedTipo != null && activity.tipo != _selectedTipo)
-                      return false;
-                    if (_tieneCostoFilter != null &&
-                        activity.tieneCosto != _tieneCostoFilter) return false;
-                    if (_onlyWithSpots) {
-                      if (activity.grupos.isEmpty) return false;
-                      bool hasAnySpot = activity.grupos.any((g) {
-                        return g.tieneCupo &&
-                            (g.cupoDisponible == null || g.cupoDisponible! > 0);
-                      });
-                      if (!hasAnySpot) return false;
-                    }
-                    if (_searchQuery.isNotEmpty) {
-                      final matchName =
-                          activity.nombre.toLowerCase().contains(_searchQuery);
-                      final matchDesc = activity.descripcion
-                              ?.toLowerCase()
-                              .contains(_searchQuery) ??
-                          false;
-                      if (!matchName && !matchDesc) return false;
-                    }
-                    return true;
-                  }).toList();
-                }
-
-                if (filteredActivities.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(AppTheme.spacingLarge),
-                    child: Center(
-                        child: Text(
-                            "No se encontraron actividades disponibles.",
-                            style: TextStyle(color: AppTheme.neutral500))),
-                  );
-                }
-
-                return Column(
-                  children: filteredActivities.map((activity) {
-                    return Padding(
-                      padding:
-                          const EdgeInsets.only(bottom: AppTheme.spacingMedium),
-                      child: _PremiumActivityCard(
-                        activity: activity,
-                        title: activity.nombre,
-                        description: activity.descripcion,
-                        emojiIcon: activity.icono,
-                        location: activity.clubName ?? 'Sede Principal',
-                        schedule: 'Toca para ver grupos y horarios disponibles',
-                        icon: _getIconData(activity.icono),
-                        accentColor: _getColor(activity.color),
-                        spotsAvailable: widget.isSubscribed
-                            ? null
-                            : (activity.grupos.isEmpty
-                                ? null
-                                : activity.grupos.any((g) => !g.tieneCupo)
-                                    ? null
-                                    : activity.grupos.fold<int>(
-                                        0,
-                                        (int sum, g) =>
-                                            sum + (g.cupoDisponible ?? 0))),
-                        isSubscribed: widget.isSubscribed,
-                        hasEnrollPermission: hasEnrollPermission,
-                        hasClubAccess: true,
-                      ),
-                    );
-                  }).toList(),
-                );
-              },
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(40.0),
-                  child: CircularProgressIndicator(color: institutionalBlue),
-                ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: ClTokens.marginCompact,
               ),
-              error: (err, stack) => Padding(
-                padding: const EdgeInsets.all(AppTheme.spacingLarge),
-                child: Text('Error: ${err}',
-                    style: const TextStyle(color: AppTheme.dangerColor)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: ClTokens.space4),
+                  Text(
+                    widget.isSubscribed
+                        ? 'Mis actividades'
+                        : 'Todo el club, a tu ritmo',
+                    style: tt.headlineLarge?.copyWith(color: cs.onSurface),
+                  ),
+                  if (!widget.isSubscribed) ...[
+                    const SizedBox(height: ClTokens.space4),
+                    // Buscador en forma de píldora (3.1 Catálogo)
+                    TextField(
+                      controller: _searchController,
+                      onChanged: (val) {
+                        setState(() => _searchQuery = val.trim().toLowerCase());
+                      },
+                      style: tt.bodyLarge?.copyWith(color: cs.onSurface),
+                      decoration: InputDecoration(
+                        hintText: 'Actividad, profesor o lugar',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        suffixIcon: _searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        border: OutlineInputBorder(
+                          borderRadius:
+                              BorderRadius.circular(ClTokens.radiusFull),
+                          borderSide: BorderSide(color: cs.outlineVariant),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius:
+                              BorderRadius.circular(ClTokens.radiusFull),
+                          borderSide: BorderSide(color: cs.outlineVariant),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius:
+                              BorderRadius.circular(ClTokens.radiusFull),
+                          borderSide: BorderSide(color: cs.primary, width: 2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: ClTokens.space3),
+                    // Píldoras rápidas del riel superior tal como en 3.1 Catálogo:
+                    // Todas · Hoy · Filtros (con contador) · Hermes · Glaciar · Favoritas
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ClFilterChip(
+                            label: 'Todas',
+                            selected: !_hasAnyFilter,
+                            onTap: _resetFilters,
+                          ),
+                          const SizedBox(width: ClTokens.space3),
+                          ClFilterChip(
+                            label: 'Hoy',
+                            selected: _onlyToday,
+                            onTap: () =>
+                                setState(() => _onlyToday = !_onlyToday),
+                          ),
+                          const SizedBox(width: ClTokens.space3),
+                          ClFilterChip(
+                            label: _sheetFilterCount > 0
+                                ? 'Filtros · $_sheetFilterCount'
+                                : 'Filtros',
+                            icon: Icons.tune_rounded,
+                            selected: _sheetFilterCount > 0,
+                            onTap: () => asyncActivities.whenData(
+                              (acts) => _showFilterBottomSheet(
+                                context,
+                                acts,
+                                profile,
+                                favoriteIds,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: ClTokens.space3),
+                          ClFilterChip(
+                            label: 'Hermes',
+                            selected: _selectedClub == 'Hermes',
+                            onTap: () => setState(() => _selectedClub =
+                                _selectedClub == 'Hermes' ? null : 'Hermes'),
+                          ),
+                          const SizedBox(width: ClTokens.space3),
+                          ClFilterChip(
+                            label: 'Glaciar',
+                            selected: _selectedClub == 'Glaciar',
+                            onTap: () => setState(() => _selectedClub =
+                                _selectedClub == 'Glaciar' ? null : 'Glaciar'),
+                          ),
+                          if (favoriteIds.isNotEmpty || _onlyFavorites) ...[
+                            const SizedBox(width: ClTokens.space3),
+                            ClFilterChip(
+                              label: 'Favoritas',
+                              icon: _onlyFavorites
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              selected: _onlyFavorites,
+                              onTap: () => setState(
+                                  () => _onlyFavorites = !_onlyFavorites),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: ClTokens.space4),
+                  asyncActivities.when(
+                    loading: () => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const ClSkeletonBox(width: 140, height: 14, radius: 6),
+                        const SizedBox(height: ClTokens.space4),
+                        Row(
+                          children: [
+                            Expanded(child: _buildActivityTileSkeleton()),
+                            const SizedBox(width: ClTokens.gutter),
+                            Expanded(child: _buildActivityTileSkeleton()),
+                          ],
+                        ),
+                        const SizedBox(height: ClTokens.gutter),
+                        Row(
+                          children: [
+                            Expanded(child: _buildActivityTileSkeleton()),
+                            const SizedBox(width: ClTokens.gutter),
+                            Expanded(child: _buildActivityTileSkeleton()),
+                          ],
+                        ),
+                      ],
+                    ),
+                    error: (err, _) => ClBanner(
+                      title: 'No pudimos cargar las actividades',
+                      message: 'Revisa tu conexión e intenta de nuevo.',
+                      variant: ClBannerVariant.error,
+                      actionLabel: 'Intentar de nuevo',
+                      onAction: () => ref.invalidate(activitiesProvider),
+                    ),
+                    data: (activities) {
+                      final filtered = _applyFilters(
+                        activities,
+                        weekdays: _selectedWeekdays,
+                        timeSlot: _selectedTimeSlot,
+                        audience: _selectedAudience,
+                        club: _selectedClub,
+                        onlyToday: _onlyToday,
+                        onlyFavorites: _onlyFavorites,
+                        favoriteIds: favoriteIds,
+                        query: _searchQuery,
+                        profile: profile,
+                      );
+
+                      if (filtered.isEmpty) {
+                        return ClCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Sin resultados con estos filtros',
+                                style: tt.titleSmall
+                                    ?.copyWith(color: cs.onSurface),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Limpia los filtros o busca con otro nombre.',
+                                style: tt.bodyMedium?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: ClTokens.space4),
+                              SizedBox(
+                                height: ClTokens.buttonHeightCompact,
+                                child: OutlinedButton(
+                                  onPressed: _resetFilters,
+                                  child:
+                                      const Text('Ver todas las actividades'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            _buildSummaryMeta(filtered.length),
+                            style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: ClTokens.space4),
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final cols = constraints.maxWidth >= 700 ? 3 : 2;
+                              final itemWidth = (constraints.maxWidth -
+                                      (ClTokens.gutter * (cols - 1))) /
+                                  cols;
+                              // Proporción vertical alargada como en 3.1 Catálogo (~0.71 aspect ratio -> ~236 px en móvil)
+                              final tileHeight =
+                                  (itemWidth * 1.38).clamp(228.0, 264.0);
+
+                              return Wrap(
+                                spacing: ClTokens.gutter,
+                                runSpacing: ClTokens.gutter,
+                                children: filtered.map((activity) {
+                                  final int? spots = activity.grupos.isEmpty
+                                      ? null
+                                      : activity.grupos.any((g) => !g.tieneCupo)
+                                          ? null
+                                          : activity.grupos.fold<int>(
+                                              0,
+                                              (int s, g) =>
+                                                  s + (g.cupoDisponible ?? 0),
+                                            );
+                                  final bool isFull = spots == 0;
+
+                                  late ClStatusBadge badge;
+                                  if (widget.isSubscribed) {
+                                    badge = const ClStatusBadge(
+                                      label: 'Inscrita',
+                                      variant: ClBadgeVariant.success,
+                                    );
+                                  } else if (isFull) {
+                                    badge = const ClStatusBadge(
+                                      label: 'Sin lugares',
+                                      variant: ClBadgeVariant.error,
+                                    );
+                                  } else if (spots != null && spots <= 4) {
+                                    badge = ClStatusBadge(
+                                      label: spots == 1
+                                          ? 'Queda 1 lugar'
+                                          : 'Quedan $spots lugares',
+                                      variant: ClBadgeVariant.warning,
+                                    );
+                                  } else {
+                                    badge = const ClStatusBadge(
+                                      label: 'Con lugares',
+                                      variant: ClBadgeVariant.success,
+                                    );
+                                  }
+
+                                  final cleanTitle = ClFormatters.activityName(
+                                    activity.nombre,
+                                  );
+                                  final categoryPill =
+                                      _shortCategoryPill(activity);
+                                  final tileSubtitle =
+                                      _buildTileSubtitle(activity);
+                                  final resolvedBanner =
+                                      ApiEndpoints.resolveMediaUrl(
+                                    activity.bannerUrl,
+                                  );
+                                  final isFav =
+                                      favoriteIds.contains(activity.id);
+
+                                  return SizedBox(
+                                    width: itemWidth,
+                                    child: ClPhotoTile(
+                                      height: tileHeight,
+                                      title: cleanTitle,
+                                      subtitle: tileSubtitle,
+                                      categoryPill: categoryPill,
+                                      bottomBadge: badge,
+                                      isFavorite: isFav,
+                                      onFavoriteTap: () => ref
+                                          .read(favoriteActivityIdsProvider
+                                              .notifier)
+                                          .toggle(activity.id),
+                                      image: resolvedBanner != null
+                                          ? NetworkImage(resolvedBanner)
+                                          : null,
+                                      onTap: () {
+                                        if (!widget.isSubscribed &&
+                                            hasEnrollPermission) {
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  ActivitySubscriptionView(
+                                                activity: activity,
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  );
+                                }).toList(),
+                              );
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: ClTokens.bottomBarClearance),
+                ],
               ),
             ),
-            Builder(builder: (context) {
-              final bool isMobile =
-                  MediaQuery.of(context).size.width < AppTheme.breakpointTablet;
-              return SizedBox(height: isMobile ? 120 : 48);
-            }),
           ],
         ),
       ),
@@ -534,360 +974,38 @@ class _ActivitiesListViewState extends ConsumerState<ActivitiesListView> {
 
     return MainLayout(
       activeIndex: 1,
-      child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        appBar: AppBar(
-          title: Text(widget.isSubscribed
-              ? 'Mis Actividades'
-              : 'Actividades Disponibles'),
-          centerTitle: true,
-          actions: [
-            if (!widget.isSubscribed)
-              IconButton(
-                icon: const Icon(Icons.event_note_rounded),
-                tooltip: 'Mis Reservas',
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const MisReservasView()),
-                  );
-                },
-              ),
-          ],
-        ),
-        body: content,
-      ),
+      child: content,
     );
   }
 
-  Widget _buildQuickChip(String label, bool? costoVal) {
-    final isSelected = _tieneCostoFilter == costoVal;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return ChoiceChip(
-      label: Text(label),
-      selected: isSelected,
-      onSelected: (selected) {
-        if (selected) {
-          setState(() {
-            _tieneCostoFilter = costoVal;
-          });
-        }
-      },
-      backgroundColor: isDark ? AppTheme.neutral900 : Colors.white,
-      selectedColor: AppTheme.primaryColor.withValues(alpha: 0.1),
-      labelStyle: TextStyle(
-        color: isSelected
-            ? AppTheme.primaryColor
-            : (isDark ? Colors.white : AppTheme.neutral700),
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        fontSize: 13,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: isSelected
-              ? AppTheme.primaryColor
-              : (isDark ? AppTheme.neutral800 : AppTheme.neutral200),
-        ),
-      ),
-      showCheckmark: false,
-    );
-  }
-}
-
-class _PremiumActivityCard extends StatefulWidget {
-  final dynamic activity; // ActivityModel
-  final String title;
-  final String? description;
-  final String? emojiIcon;
-  final String location;
-  final String schedule;
-  final IconData icon;
-  final Color accentColor;
-  final int? spotsAvailable;
-  final bool isSubscribed;
-  final bool hasEnrollPermission;
-  final bool hasClubAccess;
-
-  const _PremiumActivityCard({
-    required this.activity,
-    required this.title,
-    this.description,
-    this.emojiIcon,
-    required this.location,
-    required this.schedule,
-    required this.icon,
-    required this.accentColor,
-    this.spotsAvailable,
-    required this.isSubscribed,
-    this.hasEnrollPermission = true,
-    this.hasClubAccess = true,
-  });
-
-  @override
-  State<_PremiumActivityCard> createState() => _PremiumActivityCardState();
-}
-
-class _PremiumActivityCardState extends State<_PremiumActivityCard> {
-  bool _isHovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    bool isFull = widget.spotsAvailable == 0;
-
-    return Opacity(
-        opacity: widget.hasClubAccess ? 1.0 : 0.4,
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _isHovered = true),
-          onExit: (_) => setState(() => _isHovered = false),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.identity()
-              ..translate(0.0, _isHovered ? -4.0 : 0.0),
-            decoration: BoxDecoration(
-              color: widget.hasClubAccess
-                  ? Theme.of(context).cardColor
-                  : (Theme.of(context).brightness == Brightness.dark
-                      ? AppTheme.neutral900
-                      : AppTheme.neutral100),
-              borderRadius: BorderRadius.circular(AppTheme.borderRadiusGlobal),
-              boxShadow: [
-                BoxShadow(
-                  color: _isHovered
-                      ? widget.accentColor.withValues(alpha: 0.15)
-                      : Theme.of(context).shadowColor.withValues(alpha: 0.05),
-                  blurRadius: _isHovered ? 25 : 15,
-                  offset: Offset(0, _isHovered ? 12 : 8),
-                )
-              ],
-              border: Border.all(
-                color: _isHovered
-                    ? widget.accentColor.withValues(alpha: 0.3)
-                    : Colors.transparent,
-                width: 2,
-              ),
-            ),
-            child: InkWell(
-              onTap: () {
-                if (!widget.hasClubAccess) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'No tienes acceso a las actividades de este club.')),
-                  );
-                  return;
-                }
-                if (!widget.isSubscribed &&
-                    !isFull &&
-                    widget.hasEnrollPermission) {
-                  Navigator.push(
-                    context,
-                    PageRouteBuilder(
-                      pageBuilder: (_, __, ___) =>
-                          ActivitySubscriptionView(activity: widget.activity),
-                      transitionDuration: Duration.zero,
-                      reverseTransitionDuration: Duration.zero,
-                    ),
-                  );
-                } else if (!widget.hasEnrollPermission &&
-                    !widget.isSubscribed) {
-                  // Feedback visual si intentan inscribirse y es Solo Lectura
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'No tienes los permisos para inscribirte a actividades. Contacta al Titular.')),
-                  );
-                }
-              },
-              borderRadius: BorderRadius.circular(AppTheme.borderRadiusGlobal),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    // Icono de Actividad
-                    Container(
-                      width: 50,
-                      height: 50,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: widget.accentColor.withValues(alpha: 0.1),
-                        shape: BoxShape.circle,
-                      ),
-                      child: (widget.emojiIcon != null &&
-                              widget.emojiIcon!.isNotEmpty &&
-                              !RegExp(r'[a-zA-Z]').hasMatch(widget.emojiIcon!))
-                          ? Text(widget.emojiIcon!,
-                              style: TextStyle(
-                                  fontSize: 22,
-                                  color: widget.hasClubAccess
-                                      ? null
-                                      : Theme.of(context).disabledColor))
-                          : Icon(widget.icon,
-                              color: widget.hasClubAccess
-                                  ? widget.accentColor
-                                  : Theme.of(context).disabledColor,
-                              size: 24),
-                    ),
-                    const SizedBox(width: 16),
-                    // Contenido
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.title,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                  letterSpacing: -0.2,
-                                  color: widget.hasClubAccess
-                                      ? null
-                                      : Theme.of(context).disabledColor,
-                                ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(Icons.place_outlined,
-                                  size: 12,
-                                  color: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.color
-                                      ?.withValues(alpha: 0.5)),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  widget.location,
-                                  style: TextStyle(
-                                    color: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.color
-                                        ?.withValues(alpha: 0.7),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.payments_outlined,
-                                size: 12,
-                                color: widget.activity.tieneCosto
-                                    ? AppTheme.warningColor
-                                    : AppTheme.successColor,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                widget.activity.tieneCosto
-                                    ? (widget.activity.monto != null
-                                        ? '\$${widget.activity.monto!.toStringAsFixed(2)} MXN'
-                                        : 'Con Costo')
-                                    : 'Sin costo',
-                                style: TextStyle(
-                                  color: widget.activity.tieneCosto
-                                      ? Theme.of(context)
-                                          .textTheme
-                                          .bodyLarge
-                                          ?.color
-                                      : AppTheme.successColor,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    // Lado Derecho (Etiquetas y Flecha)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (widget.isSubscribed)
-                          _StatusChip(
-                            label: 'Suscrito',
-                            color: AppTheme.successColor,
-                          )
-                        else if (isFull)
-                          _StatusChip(
-                            label: 'Agotado',
-                            color: AppTheme.dangerColor,
-                          )
-                        else
-                          _StatusChip(
-                            label: widget.spotsAvailable == null
-                                ? 'Libre'
-                                : '${widget.spotsAvailable} Lugares',
-                            color: AppTheme.primaryColor,
-                          ),
-                        const SizedBox(height: 8),
-                        if (widget.isSubscribed)
-                          const Text('Ver',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppTheme.primaryColor))
-                        else if (!widget.hasClubAccess)
-                          Icon(
-                            Icons.lock_outline,
-                            size: 16,
-                            color: Theme.of(context).disabledColor,
-                          )
-                        else if (!isFull && widget.hasEnrollPermission)
-                          Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            size: 14,
-                            color: widget.accentColor.withValues(alpha: 0.5),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
+  Widget _buildActivityTileSkeleton() {
+    return const ClSkeletonCard(
+      height: 236,
+      padding: EdgeInsets.all(ClTokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              ClSkeletonBox(width: 68, height: 22, radius: ClTokens.radiusFull),
+              ClSkeletonBox(width: 30, height: 30, radius: ClTokens.radiusFull),
+            ],
           ),
-        ));
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  final String label;
-  final Color color;
-  const _StatusChip({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        label.toUpperCase(),
-        style: TextStyle(
-          color: color,
-          fontWeight: FontWeight.w900,
-          fontSize: 10,
-          letterSpacing: 0.5,
-        ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClSkeletonBox(width: 132, height: 16, radius: 7),
+              SizedBox(height: 6),
+              ClSkeletonBox(width: 108, height: 12, radius: 6),
+              SizedBox(height: 4),
+              ClSkeletonBox(width: 92, height: 12, radius: 6),
+              SizedBox(height: 10),
+              ClSkeletonBox(width: 88, height: 24, radius: 8),
+            ],
+          ),
+        ],
       ),
     );
   }

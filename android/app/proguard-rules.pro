@@ -1,0 +1,2 @@
+-keep class com.karlopay.sdk.** { *; }
+-keepclassmembers class com.karlopay.sdk.** { *; }

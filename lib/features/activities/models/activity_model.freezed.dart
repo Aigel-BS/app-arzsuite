@@ -32,9 +32,14 @@ mixin _$ActivityModel {
   String? get icono => throw _privateConstructorUsedError;
   String? get color => throw _privateConstructorUsedError;
   String? get tipo => throw _privateConstructorUsedError;
+  @JsonKey(name: 'banner_url')
+  String? get bannerUrl => throw _privateConstructorUsedError;
   @JsonKey(name: 'tiene_costo')
   bool get tieneCosto => throw _privateConstructorUsedError;
   double? get monto => throw _privateConstructorUsedError;
+  List<ActivityPlanModel> get planes => throw _privateConstructorUsedError;
+  @JsonKey(name: 'fecha_fin')
+  String? get fechaFin => throw _privateConstructorUsedError;
   List<ActivityGroupModel> get grupos => throw _privateConstructorUsedError;
 
   /// Serializes this ActivityModel to a JSON map.
@@ -63,8 +68,11 @@ abstract class $ActivityModelCopyWith<$Res> {
       String? icono,
       String? color,
       String? tipo,
+      @JsonKey(name: 'banner_url') String? bannerUrl,
       @JsonKey(name: 'tiene_costo') bool tieneCosto,
       double? monto,
+      List<ActivityPlanModel> planes,
+      @JsonKey(name: 'fecha_fin') String? fechaFin,
       List<ActivityGroupModel> grupos});
 }
 
@@ -92,8 +100,11 @@ class _$ActivityModelCopyWithImpl<$Res, $Val extends ActivityModel>
     Object? icono = freezed,
     Object? color = freezed,
     Object? tipo = freezed,
+    Object? bannerUrl = freezed,
     Object? tieneCosto = null,
     Object? monto = freezed,
+    Object? planes = null,
+    Object? fechaFin = freezed,
     Object? grupos = null,
   }) {
     return _then(_value.copyWith(
@@ -133,6 +144,10 @@ class _$ActivityModelCopyWithImpl<$Res, $Val extends ActivityModel>
           ? _value.tipo
           : tipo // ignore: cast_nullable_to_non_nullable
               as String?,
+      bannerUrl: freezed == bannerUrl
+          ? _value.bannerUrl
+          : bannerUrl // ignore: cast_nullable_to_non_nullable
+              as String?,
       tieneCosto: null == tieneCosto
           ? _value.tieneCosto
           : tieneCosto // ignore: cast_nullable_to_non_nullable
@@ -141,6 +156,14 @@ class _$ActivityModelCopyWithImpl<$Res, $Val extends ActivityModel>
           ? _value.monto
           : monto // ignore: cast_nullable_to_non_nullable
               as double?,
+      planes: null == planes
+          ? _value.planes
+          : planes // ignore: cast_nullable_to_non_nullable
+              as List<ActivityPlanModel>,
+      fechaFin: freezed == fechaFin
+          ? _value.fechaFin
+          : fechaFin // ignore: cast_nullable_to_non_nullable
+              as String?,
       grupos: null == grupos
           ? _value.grupos
           : grupos // ignore: cast_nullable_to_non_nullable
@@ -167,8 +190,11 @@ abstract class _$$ActivityModelImplCopyWith<$Res>
       String? icono,
       String? color,
       String? tipo,
+      @JsonKey(name: 'banner_url') String? bannerUrl,
       @JsonKey(name: 'tiene_costo') bool tieneCosto,
       double? monto,
+      List<ActivityPlanModel> planes,
+      @JsonKey(name: 'fecha_fin') String? fechaFin,
       List<ActivityGroupModel> grupos});
 }
 
@@ -194,8 +220,11 @@ class __$$ActivityModelImplCopyWithImpl<$Res>
     Object? icono = freezed,
     Object? color = freezed,
     Object? tipo = freezed,
+    Object? bannerUrl = freezed,
     Object? tieneCosto = null,
     Object? monto = freezed,
+    Object? planes = null,
+    Object? fechaFin = freezed,
     Object? grupos = null,
   }) {
     return _then(_$ActivityModelImpl(
@@ -235,6 +264,10 @@ class __$$ActivityModelImplCopyWithImpl<$Res>
           ? _value.tipo
           : tipo // ignore: cast_nullable_to_non_nullable
               as String?,
+      bannerUrl: freezed == bannerUrl
+          ? _value.bannerUrl
+          : bannerUrl // ignore: cast_nullable_to_non_nullable
+              as String?,
       tieneCosto: null == tieneCosto
           ? _value.tieneCosto
           : tieneCosto // ignore: cast_nullable_to_non_nullable
@@ -243,6 +276,14 @@ class __$$ActivityModelImplCopyWithImpl<$Res>
           ? _value.monto
           : monto // ignore: cast_nullable_to_non_nullable
               as double?,
+      planes: null == planes
+          ? _value._planes
+          : planes // ignore: cast_nullable_to_non_nullable
+              as List<ActivityPlanModel>,
+      fechaFin: freezed == fechaFin
+          ? _value.fechaFin
+          : fechaFin // ignore: cast_nullable_to_non_nullable
+              as String?,
       grupos: null == grupos
           ? _value._grupos
           : grupos // ignore: cast_nullable_to_non_nullable
@@ -264,10 +305,14 @@ class _$ActivityModelImpl implements _ActivityModel {
       this.icono,
       this.color,
       this.tipo,
+      @JsonKey(name: 'banner_url') this.bannerUrl,
       @JsonKey(name: 'tiene_costo') required this.tieneCosto,
       this.monto,
+      final List<ActivityPlanModel> planes = const [],
+      @JsonKey(name: 'fecha_fin') this.fechaFin,
       final List<ActivityGroupModel> grupos = const []})
       : _accesoClubes = accesoClubes,
+        _planes = planes,
         _grupos = grupos;
 
   factory _$ActivityModelImpl.fromJson(Map<String, dynamic> json) =>
@@ -303,10 +348,25 @@ class _$ActivityModelImpl implements _ActivityModel {
   @override
   final String? tipo;
   @override
+  @JsonKey(name: 'banner_url')
+  final String? bannerUrl;
+  @override
   @JsonKey(name: 'tiene_costo')
   final bool tieneCosto;
   @override
   final double? monto;
+  final List<ActivityPlanModel> _planes;
+  @override
+  @JsonKey()
+  List<ActivityPlanModel> get planes {
+    if (_planes is EqualUnmodifiableListView) return _planes;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_planes);
+  }
+
+  @override
+  @JsonKey(name: 'fecha_fin')
+  final String? fechaFin;
   final List<ActivityGroupModel> _grupos;
   @override
   @JsonKey()
@@ -318,7 +378,7 @@ class _$ActivityModelImpl implements _ActivityModel {
 
   @override
   String toString() {
-    return 'ActivityModel(id: $id, clubId: $clubId, clubName: $clubName, accesoClubes: $accesoClubes, nombre: $nombre, descripcion: $descripcion, icono: $icono, color: $color, tipo: $tipo, tieneCosto: $tieneCosto, monto: $monto, grupos: $grupos)';
+    return 'ActivityModel(id: $id, clubId: $clubId, clubName: $clubName, accesoClubes: $accesoClubes, nombre: $nombre, descripcion: $descripcion, icono: $icono, color: $color, tipo: $tipo, bannerUrl: $bannerUrl, tieneCosto: $tieneCosto, monto: $monto, planes: $planes, fechaFin: $fechaFin, grupos: $grupos)';
   }
 
   @override
@@ -338,9 +398,14 @@ class _$ActivityModelImpl implements _ActivityModel {
             (identical(other.icono, icono) || other.icono == icono) &&
             (identical(other.color, color) || other.color == color) &&
             (identical(other.tipo, tipo) || other.tipo == tipo) &&
+            (identical(other.bannerUrl, bannerUrl) ||
+                other.bannerUrl == bannerUrl) &&
             (identical(other.tieneCosto, tieneCosto) ||
                 other.tieneCosto == tieneCosto) &&
             (identical(other.monto, monto) || other.monto == monto) &&
+            const DeepCollectionEquality().equals(other._planes, _planes) &&
+            (identical(other.fechaFin, fechaFin) ||
+                other.fechaFin == fechaFin) &&
             const DeepCollectionEquality().equals(other._grupos, _grupos));
   }
 
@@ -357,8 +422,11 @@ class _$ActivityModelImpl implements _ActivityModel {
       icono,
       color,
       tipo,
+      bannerUrl,
       tieneCosto,
       monto,
+      const DeepCollectionEquality().hash(_planes),
+      fechaFin,
       const DeepCollectionEquality().hash(_grupos));
 
   /// Create a copy of ActivityModel
@@ -388,8 +456,11 @@ abstract class _ActivityModel implements ActivityModel {
       final String? icono,
       final String? color,
       final String? tipo,
+      @JsonKey(name: 'banner_url') final String? bannerUrl,
       @JsonKey(name: 'tiene_costo') required final bool tieneCosto,
       final double? monto,
+      final List<ActivityPlanModel> planes,
+      @JsonKey(name: 'fecha_fin') final String? fechaFin,
       final List<ActivityGroupModel> grupos}) = _$ActivityModelImpl;
 
   factory _ActivityModel.fromJson(Map<String, dynamic> json) =
@@ -417,10 +488,18 @@ abstract class _ActivityModel implements ActivityModel {
   @override
   String? get tipo;
   @override
+  @JsonKey(name: 'banner_url')
+  String? get bannerUrl;
+  @override
   @JsonKey(name: 'tiene_costo')
   bool get tieneCosto;
   @override
   double? get monto;
+  @override
+  List<ActivityPlanModel> get planes;
+  @override
+  @JsonKey(name: 'fecha_fin')
+  String? get fechaFin;
   @override
   List<ActivityGroupModel> get grupos;
 
@@ -429,6 +508,235 @@ abstract class _ActivityModel implements ActivityModel {
   @override
   @JsonKey(includeFromJson: false, includeToJson: false)
   _$$ActivityModelImplCopyWith<_$ActivityModelImpl> get copyWith =>
+      throw _privateConstructorUsedError;
+}
+
+ActivityPlanModel _$ActivityPlanModelFromJson(Map<String, dynamic> json) {
+  return _ActivityPlanModel.fromJson(json);
+}
+
+/// @nodoc
+mixin _$ActivityPlanModel {
+  int get id => throw _privateConstructorUsedError;
+  String get nombre => throw _privateConstructorUsedError;
+  String? get descripcion => throw _privateConstructorUsedError;
+  @JsonKey(name: 'num_clases')
+  int? get numClases => throw _privateConstructorUsedError;
+  @JsonKey(name: 'vigencia_dias')
+  int? get vigenciaDias => throw _privateConstructorUsedError;
+  double get monto => throw _privateConstructorUsedError;
+  int get orden => throw _privateConstructorUsedError;
+
+  Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  $ActivityPlanModelCopyWith<ActivityPlanModel> get copyWith =>
+      throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class $ActivityPlanModelCopyWith<$Res> {
+  factory $ActivityPlanModelCopyWith(
+          ActivityPlanModel value, $Res Function(ActivityPlanModel) then) =
+      _$ActivityPlanModelCopyWithImpl<$Res, ActivityPlanModel>;
+  @useResult
+  $Res call(
+      {int id,
+      String nombre,
+      String? descripcion,
+      @JsonKey(name: 'num_clases') int? numClases,
+      @JsonKey(name: 'vigencia_dias') int? vigenciaDias,
+      double monto,
+      int orden});
+}
+
+/// @nodoc
+class _$ActivityPlanModelCopyWithImpl<$Res, $Val extends ActivityPlanModel>
+    implements $ActivityPlanModelCopyWith<$Res> {
+  _$ActivityPlanModelCopyWithImpl(this._value, this._then);
+
+  // ignore: unused_field
+  final $Val _value;
+  // ignore: unused_field
+  final $Res Function($Val) _then;
+
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? id = null,
+    Object? nombre = null,
+    Object? descripcion = freezed,
+    Object? numClases = freezed,
+    Object? vigenciaDias = freezed,
+    Object? monto = null,
+    Object? orden = null,
+  }) {
+    return _then(_value.copyWith(
+      id: null == id ? _value.id : id as int,
+      nombre: null == nombre ? _value.nombre : nombre as String,
+      descripcion: freezed == descripcion ? _value.descripcion : descripcion as String?,
+      numClases: freezed == numClases ? _value.numClases : numClases as int?,
+      vigenciaDias: freezed == vigenciaDias ? _value.vigenciaDias : vigenciaDias as int?,
+      monto: null == monto ? _value.monto : monto as double,
+      orden: null == orden ? _value.orden : orden as int,
+    ) as $Val);
+  }
+}
+
+/// @nodoc
+abstract class _$$ActivityPlanModelImplCopyWith<$Res>
+    implements $ActivityPlanModelCopyWith<$Res> {
+  factory _$$ActivityPlanModelImplCopyWith(_$ActivityPlanModelImpl value,
+          $Res Function(_$ActivityPlanModelImpl) then) =
+      __$$ActivityPlanModelImplCopyWithImpl<$Res>;
+  @override
+  @useResult
+  $Res call(
+      {int id,
+      String nombre,
+      String? descripcion,
+      @JsonKey(name: 'num_clases') int? numClases,
+      @JsonKey(name: 'vigencia_dias') int? vigenciaDias,
+      double monto,
+      int orden});
+}
+
+/// @nodoc
+class __$$ActivityPlanModelImplCopyWithImpl<$Res>
+    extends _$ActivityPlanModelCopyWithImpl<$Res, _$ActivityPlanModelImpl>
+    implements _$$ActivityPlanModelImplCopyWith<$Res> {
+  __$$ActivityPlanModelImplCopyWithImpl(_$ActivityPlanModelImpl _value,
+      $Res Function(_$ActivityPlanModelImpl) _then)
+      : super(_value, _then);
+
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? id = null,
+    Object? nombre = null,
+    Object? descripcion = freezed,
+    Object? numClases = freezed,
+    Object? vigenciaDias = freezed,
+    Object? monto = null,
+    Object? orden = null,
+  }) {
+    return _then(_$ActivityPlanModelImpl(
+      id: null == id ? _value.id : id as int,
+      nombre: null == nombre ? _value.nombre : nombre as String,
+      descripcion: freezed == descripcion ? _value.descripcion : descripcion as String?,
+      numClases: freezed == numClases ? _value.numClases : numClases as int?,
+      vigenciaDias: freezed == vigenciaDias ? _value.vigenciaDias : vigenciaDias as int?,
+      monto: null == monto ? _value.monto : monto as double,
+      orden: null == orden ? _value.orden : orden as int,
+    ));
+  }
+}
+
+/// @nodoc
+@JsonSerializable()
+class _$ActivityPlanModelImpl implements _ActivityPlanModel {
+  const _$ActivityPlanModelImpl(
+      {required this.id,
+      required this.nombre,
+      this.descripcion,
+      @JsonKey(name: 'num_clases') this.numClases,
+      @JsonKey(name: 'vigencia_dias') this.vigenciaDias,
+      required this.monto,
+      this.orden = 0});
+
+  factory _$ActivityPlanModelImpl.fromJson(Map<String, dynamic> json) =>
+      _$$ActivityPlanModelImplFromJson(json);
+
+  @override
+  final int id;
+  @override
+  final String nombre;
+  @override
+  final String? descripcion;
+  @override
+  @JsonKey(name: 'num_clases')
+  final int? numClases;
+  @override
+  @JsonKey(name: 'vigencia_dias')
+  final int? vigenciaDias;
+  @override
+  final double monto;
+  @override
+  @JsonKey()
+  final int orden;
+
+  @override
+  String toString() {
+    return 'ActivityPlanModel(id: $id, nombre: $nombre, descripcion: $descripcion, numClases: $numClases, vigenciaDias: $vigenciaDias, monto: $monto, orden: $orden)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$ActivityPlanModelImpl &&
+            (identical(other.id, id) || other.id == id) &&
+            (identical(other.nombre, nombre) || other.nombre == nombre) &&
+            (identical(other.descripcion, descripcion) ||
+                other.descripcion == descripcion) &&
+            (identical(other.numClases, numClases) ||
+                other.numClases == numClases) &&
+            (identical(other.vigenciaDias, vigenciaDias) ||
+                other.vigenciaDias == vigenciaDias) &&
+            (identical(other.monto, monto) || other.monto == monto) &&
+            (identical(other.orden, orden) || other.orden == orden));
+  }
+
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  int get hashCode => Object.hash(
+      runtimeType, id, nombre, descripcion, numClases, vigenciaDias, monto, orden);
+
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$ActivityPlanModelImplCopyWith<_$ActivityPlanModelImpl> get copyWith =>
+      __$$ActivityPlanModelImplCopyWithImpl<_$ActivityPlanModelImpl>(
+          this, _$identity);
+
+  @override
+  Map<String, dynamic> toJson() {
+    return _$$ActivityPlanModelImplToJson(this);
+  }
+}
+
+abstract class _ActivityPlanModel implements ActivityPlanModel {
+  const factory _ActivityPlanModel(
+      {required final int id,
+      required final String nombre,
+      final String? descripcion,
+      @JsonKey(name: 'num_clases') final int? numClases,
+      @JsonKey(name: 'vigencia_dias') final int? vigenciaDias,
+      required final double monto,
+      final int orden}) = _$ActivityPlanModelImpl;
+
+  factory _ActivityPlanModel.fromJson(Map<String, dynamic> json) =
+      _$ActivityPlanModelImpl.fromJson;
+
+  @override
+  int get id;
+  @override
+  String get nombre;
+  @override
+  String? get descripcion;
+  @override
+  @JsonKey(name: 'num_clases')
+  int? get numClases;
+  @override
+  @JsonKey(name: 'vigencia_dias')
+  int? get vigenciaDias;
+  @override
+  double get monto;
+  @override
+  int get orden;
+
+  @override
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  _$$ActivityPlanModelImplCopyWith<_$ActivityPlanModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }
 
@@ -1534,6 +1842,10 @@ mixin _$ActivityScheduleModel {
   @JsonKey(name: 'hora_fin')
   String get horaFin => throw _privateConstructorUsedError;
   String? get lugar => throw _privateConstructorUsedError;
+  @JsonKey(name: 'area_name')
+  String? get areaName => throw _privateConstructorUsedError;
+  @JsonKey(name: 'profesor_name')
+  String? get profesorName => throw _privateConstructorUsedError;
   @JsonKey(name: 'cupo_disponible')
   int? get cupoDisponible => throw _privateConstructorUsedError;
   @JsonKey(name: 'tiene_cupo')
@@ -1571,6 +1883,8 @@ abstract class $ActivityScheduleModelCopyWith<$Res> {
       @JsonKey(name: 'hora_inicio') String horaInicio,
       @JsonKey(name: 'hora_fin') String horaFin,
       String? lugar,
+      @JsonKey(name: 'area_name') String? areaName,
+      @JsonKey(name: 'profesor_name') String? profesorName,
       @JsonKey(name: 'cupo_disponible') int? cupoDisponible,
       @JsonKey(name: 'tiene_cupo') bool tieneCupo,
       @JsonKey(name: 'cupo_maximo') int? cupoMaximo,
@@ -1604,6 +1918,8 @@ class _$ActivityScheduleModelCopyWithImpl<$Res,
     Object? horaInicio = null,
     Object? horaFin = null,
     Object? lugar = freezed,
+    Object? areaName = freezed,
+    Object? profesorName = freezed,
     Object? cupoDisponible = freezed,
     Object? tieneCupo = null,
     Object? cupoMaximo = freezed,
@@ -1632,6 +1948,14 @@ class _$ActivityScheduleModelCopyWithImpl<$Res,
       lugar: freezed == lugar
           ? _value.lugar
           : lugar // ignore: cast_nullable_to_non_nullable
+              as String?,
+      areaName: freezed == areaName
+          ? _value.areaName
+          : areaName // ignore: cast_nullable_to_non_nullable
+              as String?,
+      profesorName: freezed == profesorName
+          ? _value.profesorName
+          : profesorName // ignore: cast_nullable_to_non_nullable
               as String?,
       cupoDisponible: freezed == cupoDisponible
           ? _value.cupoDisponible
@@ -1694,6 +2018,8 @@ abstract class _$$ActivityScheduleModelImplCopyWith<$Res>
       @JsonKey(name: 'hora_inicio') String horaInicio,
       @JsonKey(name: 'hora_fin') String horaFin,
       String? lugar,
+      @JsonKey(name: 'area_name') String? areaName,
+      @JsonKey(name: 'profesor_name') String? profesorName,
       @JsonKey(name: 'cupo_disponible') int? cupoDisponible,
       @JsonKey(name: 'tiene_cupo') bool tieneCupo,
       @JsonKey(name: 'cupo_maximo') int? cupoMaximo,
@@ -1726,6 +2052,8 @@ class __$$ActivityScheduleModelImplCopyWithImpl<$Res>
     Object? horaInicio = null,
     Object? horaFin = null,
     Object? lugar = freezed,
+    Object? areaName = freezed,
+    Object? profesorName = freezed,
     Object? cupoDisponible = freezed,
     Object? tieneCupo = null,
     Object? cupoMaximo = freezed,
@@ -1754,6 +2082,14 @@ class __$$ActivityScheduleModelImplCopyWithImpl<$Res>
       lugar: freezed == lugar
           ? _value.lugar
           : lugar // ignore: cast_nullable_to_non_nullable
+              as String?,
+      areaName: freezed == areaName
+          ? _value.areaName
+          : areaName // ignore: cast_nullable_to_non_nullable
+              as String?,
+      profesorName: freezed == profesorName
+          ? _value.profesorName
+          : profesorName // ignore: cast_nullable_to_non_nullable
               as String?,
       cupoDisponible: freezed == cupoDisponible
           ? _value.cupoDisponible
@@ -1796,6 +2132,8 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
       @JsonKey(name: 'hora_inicio') required this.horaInicio,
       @JsonKey(name: 'hora_fin') required this.horaFin,
       this.lugar,
+      @JsonKey(name: 'area_name') this.areaName,
+      @JsonKey(name: 'profesor_name') this.profesorName,
       @JsonKey(name: 'cupo_disponible') this.cupoDisponible,
       @JsonKey(name: 'tiene_cupo') this.tieneCupo = false,
       @JsonKey(name: 'cupo_maximo') this.cupoMaximo,
@@ -1824,6 +2162,12 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
   final String horaFin;
   @override
   final String? lugar;
+  @override
+  @JsonKey(name: 'area_name')
+  final String? areaName;
+  @override
+  @JsonKey(name: 'profesor_name')
+  final String? profesorName;
   @override
   @JsonKey(name: 'cupo_disponible')
   final int? cupoDisponible;
@@ -1861,7 +2205,7 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
 
   @override
   String toString() {
-    return 'ActivityScheduleModel(id: $id, diaSemana: $diaSemana, horaInicio: $horaInicio, horaFin: $horaFin, lugar: $lugar, cupoDisponible: $cupoDisponible, tieneCupo: $tieneCupo, cupoMaximo: $cupoMaximo, lugaresOcupados: $lugaresOcupados, alumnosInscritos: $alumnosInscritos, areaId: $areaId, plano: $plano)';
+    return 'ActivityScheduleModel(id: $id, diaSemana: $diaSemana, horaInicio: $horaInicio, horaFin: $horaFin, lugar: $lugar, areaName: $areaName, profesorName: $profesorName, cupoDisponible: $cupoDisponible, tieneCupo: $tieneCupo, cupoMaximo: $cupoMaximo, lugaresOcupados: $lugaresOcupados, alumnosInscritos: $alumnosInscritos, areaId: $areaId, plano: $plano)';
   }
 
   @override
@@ -1876,6 +2220,10 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
                 other.horaInicio == horaInicio) &&
             (identical(other.horaFin, horaFin) || other.horaFin == horaFin) &&
             (identical(other.lugar, lugar) || other.lugar == lugar) &&
+            (identical(other.areaName, areaName) ||
+                other.areaName == areaName) &&
+            (identical(other.profesorName, profesorName) ||
+                other.profesorName == profesorName) &&
             (identical(other.cupoDisponible, cupoDisponible) ||
                 other.cupoDisponible == cupoDisponible) &&
             (identical(other.tieneCupo, tieneCupo) ||
@@ -1899,6 +2247,8 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
       horaInicio,
       horaFin,
       lugar,
+      areaName,
+      profesorName,
       cupoDisponible,
       tieneCupo,
       cupoMaximo,
@@ -1931,6 +2281,8 @@ abstract class _ActivityScheduleModel implements ActivityScheduleModel {
           @JsonKey(name: 'hora_inicio') required final String horaInicio,
           @JsonKey(name: 'hora_fin') required final String horaFin,
           final String? lugar,
+          @JsonKey(name: 'area_name') final String? areaName,
+          @JsonKey(name: 'profesor_name') final String? profesorName,
           @JsonKey(name: 'cupo_disponible') final int? cupoDisponible,
           @JsonKey(name: 'tiene_cupo') final bool tieneCupo,
           @JsonKey(name: 'cupo_maximo') final int? cupoMaximo,
@@ -1957,6 +2309,12 @@ abstract class _ActivityScheduleModel implements ActivityScheduleModel {
   String get horaFin;
   @override
   String? get lugar;
+  @override
+  @JsonKey(name: 'area_name')
+  String? get areaName;
+  @override
+  @JsonKey(name: 'profesor_name')
+  String? get profesorName;
   @override
   @JsonKey(name: 'cupo_disponible')
   int? get cupoDisponible;

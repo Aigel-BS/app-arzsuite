@@ -2,8 +2,24 @@
 /// centraliza todas las validaciones de endpoints en un solo lugar.
 
 class ApiEndpoints {
-  // URLs Globales (Depende del ambiente de la app ej. Dev, Prod)
-  static const String baseUrlCakePHP = "https://ecosistema-centro.ddev.site/api/"; // URL Local DDEV
+  // URLs Globales (Depende del ambiente de la app ej. Dev, Pruebas, Prod)
+  // static const String baseUrlCakePHP = "https://arzsuite.centrolibanes.org.mx/api/"; // URL Producción
+  static const String baseUrlCakePHP = "https://pruebas-arzsuite.centrolibanes.org.mx/api/"; // URL Pruebas
+  // static const String baseUrlCakePHP = "http://ecosistema-centro.ddev.site/api/"; // URL Local
+
+  /// Resuelve una ruta relativa de archivo estático (ej. `/uploads/actividades/...`)
+  /// contra el origen configurado en [baseUrlCakePHP].
+  static String? resolveMediaUrl(String? rawUrl) {
+    if (rawUrl == null) return null;
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final origin = baseUrlCakePHP.replaceFirst(RegExp(r'/api/?$'), '');
+    final normalizedPath = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+    return '$origin$normalizedPath';
+  }
 
   // ---------------------------------------------------------------------------
   // AUTH

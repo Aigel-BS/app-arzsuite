@@ -1,5 +1,6 @@
 allprojects {
     repositories {
+        maven { url = uri("${rootProject.projectDir}/libs/karlopay-maven") }
         google()
         mavenCentral()
     }

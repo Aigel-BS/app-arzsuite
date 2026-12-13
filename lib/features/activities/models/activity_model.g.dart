@@ -19,8 +19,15 @@ _$ActivityModelImpl _$$ActivityModelImplFromJson(Map<String, dynamic> json) =>
       icono: json['icono'] as String?,
       color: json['color'] as String?,
       tipo: json['tipo'] as String?,
+      bannerUrl: json['banner_url'] as String?,
       tieneCosto: json['tiene_costo'] as bool,
       monto: (json['monto'] as num?)?.toDouble(),
+      planes: (json['planes'] as List<dynamic>?)
+              ?.map(
+                  (e) => ActivityPlanModel.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const [],
+      fechaFin: json['fecha_fin'] as String?,
       grupos: (json['grupos'] as List<dynamic>?)
               ?.map(
                   (e) => ActivityGroupModel.fromJson(e as Map<String, dynamic>))
@@ -39,9 +46,36 @@ Map<String, dynamic> _$$ActivityModelImplToJson(_$ActivityModelImpl instance) =>
       'icono': instance.icono,
       'color': instance.color,
       'tipo': instance.tipo,
+      'banner_url': instance.bannerUrl,
       'tiene_costo': instance.tieneCosto,
       'monto': instance.monto,
+      'planes': instance.planes,
+      'fecha_fin': instance.fechaFin,
       'grupos': instance.grupos,
+    };
+
+_$ActivityPlanModelImpl _$$ActivityPlanModelImplFromJson(
+        Map<String, dynamic> json) =>
+    _$ActivityPlanModelImpl(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      nombre: json['nombre'] as String? ?? '',
+      descripcion: json['descripcion'] as String?,
+      numClases: (json['num_clases'] as num?)?.toInt(),
+      vigenciaDias: (json['vigencia_dias'] as num?)?.toInt(),
+      monto: (json['monto'] as num).toDouble(),
+      orden: (json['orden'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$$ActivityPlanModelImplToJson(
+        _$ActivityPlanModelImpl instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'nombre': instance.nombre,
+      'descripcion': instance.descripcion,
+      'num_clases': instance.numClases,
+      'vigencia_dias': instance.vigenciaDias,
+      'monto': instance.monto,
+      'orden': instance.orden,
     };
 
 _$ActivityGroupModelImpl _$$ActivityGroupModelImplFromJson(
@@ -152,6 +186,8 @@ _$ActivityScheduleModelImpl _$$ActivityScheduleModelImplFromJson(
       horaInicio: json['hora_inicio'] as String,
       horaFin: json['hora_fin'] as String,
       lugar: json['lugar'] as String?,
+      areaName: json['area_name'] as String?,
+      profesorName: json['profesor_name'] as String?,
       cupoDisponible: (json['cupo_disponible'] as num?)?.toInt(),
       tieneCupo: json['tiene_cupo'] as bool? ?? false,
       cupoMaximo: (json['cupo_maximo'] as num?)?.toInt(),
@@ -177,6 +213,8 @@ Map<String, dynamic> _$$ActivityScheduleModelImplToJson(
       'hora_inicio': instance.horaInicio,
       'hora_fin': instance.horaFin,
       'lugar': instance.lugar,
+      'area_name': instance.areaName,
+      'profesor_name': instance.profesorName,
       'cupo_disponible': instance.cupoDisponible,
       'tiene_cupo': instance.tieneCupo,
       'cupo_maximo': instance.cupoMaximo,

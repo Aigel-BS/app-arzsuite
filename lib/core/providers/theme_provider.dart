@@ -11,9 +11,9 @@ class ThemeNotifier extends StateNotifier<ThemeMode> {
 
   static ThemeMode _loadThemeMode(SharedPreferences prefs) {
     final themeString = prefs.getString(_themeModeKey);
-    if (themeString == 'light') return ThemeMode.light;
     if (themeString == 'dark') return ThemeMode.dark;
-    return ThemeMode.system;
+    if (themeString == 'system') return ThemeMode.system;
+    return ThemeMode.light;
   }
 
   void toggleTheme() {

@@ -1,9 +1,11 @@
+// ignore_for_file: invalid_annotation_target
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'activity_model.freezed.dart';
 part 'activity_model.g.dart';
 
-/// Convierte listas mixtas de int/string a List<int> (PHP puede devolver IDs como strings)
+/// Convierte listas mixtas de int/string a `List<int>` (PHP puede devolver IDs como strings)
 List<int> _parseIntList(dynamic json) {
   if (json == null) return [];
   return (json as List)
@@ -24,12 +26,31 @@ class ActivityModel with _$ActivityModel {
     String? icono,
     String? color,
     String? tipo,
+    @JsonKey(name: 'banner_url') String? bannerUrl,
     @JsonKey(name: 'tiene_costo') required bool tieneCosto,
     double? monto,
+    @Default([]) List<ActivityPlanModel> planes,
+    @JsonKey(name: 'fecha_fin') String? fechaFin,
     @Default([]) List<ActivityGroupModel> grupos,
   }) = _ActivityModel;
 
   factory ActivityModel.fromJson(Map<String, dynamic> json) => _$ActivityModelFromJson(json);
+}
+
+@freezed
+class ActivityPlanModel with _$ActivityPlanModel {
+  const factory ActivityPlanModel({
+    required int id,
+    required String nombre,
+    String? descripcion,
+    @JsonKey(name: 'num_clases') int? numClases,
+    @JsonKey(name: 'vigencia_dias') int? vigenciaDias,
+    required double monto,
+    @Default(0) int orden,
+  }) = _ActivityPlanModel;
+
+  factory ActivityPlanModel.fromJson(Map<String, dynamic> json) =>
+      _$ActivityPlanModelFromJson(json);
 }
 
 @freezed
@@ -96,6 +117,8 @@ class ActivityScheduleModel with _$ActivityScheduleModel {
     @JsonKey(name: 'hora_inicio') required String horaInicio,
     @JsonKey(name: 'hora_fin') required String horaFin,
     String? lugar,
+    @JsonKey(name: 'area_name') String? areaName,
+    @JsonKey(name: 'profesor_name') String? profesorName,
     @JsonKey(name: 'cupo_disponible') int? cupoDisponible,
     @JsonKey(name: 'tiene_cupo') @Default(false) bool tieneCupo,
     @JsonKey(name: 'cupo_maximo') int? cupoMaximo,

@@ -1,48 +1,311 @@
 <!DOCTYPE html>
-<html>
+<html lang="es">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Plataforma digital avanzada para la gestión del ecosistema del Centro Libanés.">
+  <meta name="description" content="Plataforma digital del Centro Libanés.">
+  <meta name="theme-color" content="#D8BE84">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="ARZ Suite">
+  <meta name="apple-mobile-web-app-title" content="Centro Libanés">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>ARZ Suite | Centro Libanés</title>
+  <title>Centro Libanés</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    :root {
+      --cl-backdrop-top: #D8BE84;
+      --cl-backdrop-mid: #E6D6B0;
+      --cl-backdrop-bottom: #F5F0E7;
+      --cl-hero-top: #1F3A2E;
+      --cl-hero-bottom: #2B483D;
+      --cl-card: #FFFFFF;
+      --cl-skel: #EBE8E0;
+      --cl-nav: #1D1B16;
+      --cl-gold: rgba(150, 129, 32, 0.55);
+    }
+
+    html[data-theme="dark"] {
+      --cl-backdrop-top: #132820;
+      --cl-backdrop-mid: #0F1F19;
+      --cl-backdrop-bottom: #0B1813;
+      --cl-hero-top: #132820;
+      --cl-hero-bottom: #193128;
+      --cl-card: #193128;
+      --cl-skel: #223F35;
+      --cl-nav: #0D1512;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: linear-gradient(
+        180deg,
+        var(--cl-backdrop-top) 0%,
+        var(--cl-backdrop-mid) 35%,
+        var(--cl-backdrop-bottom) 100%
+      );
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+
+    #cl-boot-skeleton {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      background: linear-gradient(
+        180deg,
+        var(--cl-backdrop-top) 0%,
+        var(--cl-backdrop-mid) 35%,
+        var(--cl-backdrop-bottom) 100%
+      );
+      transition: opacity 180ms ease-out;
+    }
+
+    #cl-boot-skeleton.cl-fade-out {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .cl-shell {
+      width: 100%;
+      max-width: 640px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      position: relative;
+    }
+
+    .cl-hero {
+      height: 360px;
+      padding: 16px 20px 44px 20px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: linear-gradient(
+        180deg,
+        var(--cl-hero-top) 0%,
+        var(--cl-hero-bottom) 74%,
+        transparent 100%
+      );
+    }
+
+    .cl-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .cl-logo-box {
+      height: 56px;
+      width: 84px;
+      background: #FFFFFF;
+      border-radius: 12px;
+      border: 2px solid var(--cl-gold);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 10px rgba(30, 27, 22, 0.12);
+    }
+
+    .cl-logo-box img {
+      height: 36px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .cl-icon-circles {
+      display: flex;
+      gap: 8px;
+    }
+
+    .cl-circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: var(--cl-card);
+      opacity: 0.92;
+    }
+
+    .cl-body {
+      padding: 0 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: -16px;
+    }
+
+    .cl-card {
+      background: var(--cl-card);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 4px 14px rgba(30, 27, 22, 0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .cl-bar {
+      background: var(--cl-skel);
+      border-radius: 8px;
+      animation: clPulse 1.1s ease-in-out infinite alternate;
+    }
+
+    .cl-nav {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 16px;
+      height: 68px;
+      background: var(--cl-nav);
+      border-radius: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    .cl-nav-pill {
+      width: 48px;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    @keyframes clPulse {
+      0% { opacity: 1; }
+      100% { opacity: 0.45; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cl-bar { animation: none; }
+    }
+  </style>
+  <script>
+    // Sincronizar el modo claro/oscuro con la preferencia guardada en la app (por defecto: claro)
+    (function() {
+      try {
+        var raw = localStorage.getItem('flutter.app_theme_mode');
+        var mode = raw ? JSON.parse(raw) : 'light';
+        var isDark = mode === 'dark' ||
+          (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isDark) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <!-- Esqueleto único de arranque (alineado con HomeView para que no haya doble skeleton) -->
+  <div id="cl-boot-skeleton" aria-label="Cargando Centro Libanés">
+    <div class="cl-shell">
+      <div class="cl-hero">
+        <div class="cl-topbar">
+          <div class="cl-logo-box">
+            <img src="favicon.png" alt="Centro Libanés" onerror="this.style.display='none'">
+          </div>
+          <div class="cl-icon-circles">
+            <div class="cl-circle"></div>
+            <div class="cl-circle"></div>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="cl-bar" style="width: 170px; height: 12px; opacity: 0.55;"></div>
+          <div class="cl-bar" style="width: 260px; height: 32px; opacity: 0.75;"></div>
+          <div class="cl-bar" style="width: 210px; height: 14px; opacity: 0.55;"></div>
+          <div style="display:flex; gap:10px; margin-top: 6px;">
+            <div class="cl-bar" style="width: 124px; height: 42px; border-radius: 999px; opacity: 0.85;"></div>
+            <div class="cl-bar" style="width: 112px; height: 42px; border-radius: 999px; opacity: 0.45;"></div>
+          </div>
+        </div>
+      </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <!-- Required by passkeys_web plugin (pulled via supabase/auth) -->
-  <script src="https://github.com/corbado/flutter-passkeys/releases/download/2.4.0/bundle.js"></script>
+      <div class="cl-body">
+        <div style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
+          <div class="cl-bar" style="width: 80px; height: 12px;"></div>
+          <div class="cl-bar" style="width: 150px; height: 22px;"></div>
+        </div>
+
+        <div class="cl-card" style="flex-direction:row; justify-content:space-between; align-items:center;">
+          <div style="display:flex; flex-direction:column; gap:10px; flex:1;">
+            <div class="cl-bar" style="width: 160px; height: 12px;"></div>
+            <div class="cl-bar" style="width: 118px; height: 28px;"></div>
+          </div>
+          <div class="cl-bar" style="width: 76px; height: 24px;"></div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
+          <div class="cl-bar" style="width: 86px; height: 12px;"></div>
+          <div class="cl-bar" style="width: 120px; height: 22px;"></div>
+        </div>
+
+        <div class="cl-card" style="flex-direction:row; align-items:center; gap:12px;">
+          <div class="cl-bar" style="width: 64px; height: 64px; border-radius: 12px; flex-shrink: 0;"></div>
+          <div style="display:flex; flex-direction:column; gap:8px; flex:1;">
+            <div class="cl-bar" style="width: 70%; height: 15px;"></div>
+            <div class="cl-bar" style="width: 52%; height: 12px;"></div>
+            <div class="cl-bar" style="width: 68px; height: 20px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cl-nav">
+        <div class="cl-nav-pill"></div>
+        <div class="cl-nav-pill"></div>
+        <div class="cl-nav-pill"></div>
+        <div class="cl-nav-pill"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Evita el TypeError de Flutter Web DWDS en main.dart.js:71 durante Hot Restart / reconexión:
+    // flutter_tools registra `dart-app-ready` sin `{ once: true }` ni validación de `parentNode`,
+    // intentando remover `.flutter-loader` por segunda vez cuando ya fue desmontado.
+    (function () {
+      var origAddEventListener = document.addEventListener;
+      document.addEventListener = function (type, listener, options) {
+        if (type === 'dart-app-ready' && typeof listener === 'function') {
+          var onceOptions = (typeof options === 'object' && options !== null)
+            ? Object.assign({}, options, { once: true })
+            : { once: true, capture: Boolean(options) };
+          return origAddEventListener.call(this, type, function (event) {
+            try {
+              listener.call(this, event);
+            } catch (_) {}
+          }, onceOptions);
+        }
+        return origAddEventListener.call(this, type, listener, options);
+      };
+    })();
+
+    window.addEventListener('flutter-first-frame', function () {
+      var skel = document.getElementById('cl-boot-skeleton');
+      if (skel) {
+        skel.classList.add('cl-fade-out');
+        setTimeout(function () {
+          skel.remove();
+        }, 200);
+      }
+    }, { once: true });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
