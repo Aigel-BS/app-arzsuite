@@ -460,14 +460,24 @@ class ClPhotoTile extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
+          _buildFallbackBg(),
           if (image != null)
             Image(
               image: image!,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _buildFallbackBg(),
-            )
-          else
-            _buildFallbackBg(),
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              frameBuilder: (ctx, child, frame, wasSynchronouslyLoaded) {
+                if (wasSynchronouslyLoaded) return child;
+                return AnimatedOpacity(
+                  opacity: frame == null ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  child: child,
+                );
+              },
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
           // Velo oscuro para garantizar contraste 4.5:1 del texto blanco
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -1251,6 +1261,7 @@ class ClTextField extends StatelessWidget {
                 : null,
             suffixIcon: suffixIcon,
             errorText: errorText,
+            errorMaxLines: 4,
           ),
         ),
         if (helperText != null && (errorText == null || errorText!.isEmpty)) ...[

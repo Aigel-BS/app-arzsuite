@@ -99,6 +99,83 @@ class AuthNotifier extends StateNotifier<Member?> {
     if (state != null) {
       final updatedMember = state!.copyWith(hasAcceptedTerms: true);
       setLoggedInMember(updatedMember);
+      return;
+    }
+    _prefs.setBool('saved_has_accepted_terms', true);
+    final savedToken = _prefs.getString('saved_token');
+    final savedUsername = _prefs.getString('saved_username');
+    if (savedToken != null && savedToken.isNotEmpty && savedUsername != null) {
+      final memberType = _prefs.getString('saved_member_type') ?? 'Titular';
+      state = Member(
+        id: _prefs.getString('saved_id') ?? '0',
+        membershipNumber: savedUsername,
+        firstName: _prefs.getString('saved_fullname') ?? 'Socio',
+        lastName: '',
+        secondLastName: '',
+        memberType: memberType,
+        isTitular: memberType.toLowerCase() == 'titular' || memberType == '1',
+        token: savedToken,
+        permissions: _prefs.getStringList('saved_permissions') ?? [],
+        hasAcceptedTerms: true,
+      );
+    }
+  }
+
+  void syncFromProfile({
+    required String id,
+    required String entityid,
+    required String fullname,
+    String? firstName,
+    String? lastName,
+    String? email,
+    String? phone,
+    int? age,
+    required bool isTitular,
+    required List<String> permissions,
+    String? activeToken,
+  }) {
+    final cleanFirst = (firstName != null && firstName.trim().isNotEmpty)
+        ? firstName.trim()
+        : fullname.replaceFirst(RegExp(r'^\d+\s*'), '').trim();
+    final roleStr = isTitular ? 'Titular' : 'Beneficiario';
+
+    if (state == null) {
+      final token = activeToken ?? _prefs.getString('saved_token') ?? '';
+      if (token.isEmpty) return;
+      final restored = Member(
+        id: id,
+        membershipNumber: entityid,
+        firstName: cleanFirst.isEmpty ? 'Socio' : cleanFirst,
+        lastName: lastName?.trim() ?? '',
+        secondLastName: '',
+        memberType: roleStr,
+        isTitular: isTitular,
+        email: email,
+        phone: phone,
+        age: age,
+        token: token,
+        permissions: permissions,
+        hasAcceptedTerms: _prefs.getBool('saved_has_accepted_terms') ?? true,
+      );
+      setLoggedInMember(restored);
+      return;
+    }
+
+    if (state!.id == id || state!.membershipNumber == entityid) {
+      final sameRole = state!.isTitular == isTitular;
+      final samePerms = listEquals(state!.permissions, permissions);
+      final sameAge = state!.age == age;
+      if (!sameRole || !samePerms || !sameAge) {
+        final updated = state!.copyWith(
+          memberType: roleStr,
+          isTitular: isTitular,
+          permissions: permissions.isNotEmpty ? permissions : state!.permissions,
+          age: age ?? state!.age,
+          email: email ?? state!.email,
+          phone: phone ?? state!.phone,
+        );
+        setLoggedInMember(updated);
+      }
     }
   }
 }

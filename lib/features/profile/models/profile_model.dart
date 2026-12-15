@@ -32,6 +32,9 @@ class ProfileModel with _$ProfileModel {
     @JsonKey(name: 'legal_beneficiaries') @Default([]) List<Map<String, dynamic>> legalBeneficiaries,
     @JsonKey(name: 'vehicles') @Default([]) List<Map<String, dynamic>> vehicles,
     @JsonKey(name: 'club_access') @Default([]) List<int> clubAccess,
+    @JsonKey(name: 'is_titular') @Default(false) bool isTitular,
+    @JsonKey(name: 'can_manage_family') @Default(false) bool canManageFamily,
+    @JsonKey(name: 'permissions') @Default([]) List<String> permissions,
   }) = _ProfileModel;
 
   factory ProfileModel.fromJson(Map<String, dynamic> json) =>

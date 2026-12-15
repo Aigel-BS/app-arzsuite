@@ -638,20 +638,34 @@ class _LoginViewState extends ConsumerState<LoginView> {
                                   child: SizedBox(
                                     height: ClTokens.buttonHeightCompact,
                                     child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                                      ),
                                       onPressed: _callCobranza,
                                       icon: const Icon(Icons.call_outlined, size: 18),
-                                      label: const Text('Llamar'),
+                                      label: const Text(
+                                        'Llamar',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: ClTokens.space4),
+                                const SizedBox(width: ClTokens.space3),
                                 Expanded(
                                   child: SizedBox(
                                     height: ClTokens.buttonHeightCompact,
                                     child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                                      ),
                                       onPressed: _openWhatsAppHelp,
                                       icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                                      label: const Text('WhatsApp'),
+                                      label: const Text(
+                                        'WhatsApp',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
                                     ),
                                   ),
                                 ),

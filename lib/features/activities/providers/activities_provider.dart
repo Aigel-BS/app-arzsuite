@@ -134,6 +134,7 @@ class ActivitiesNotifier extends StateNotifier<AsyncValue<List<ActivityModel>>> 
     int? vigenciaDias,
     double? montoTotal,
     String? resumenPaquete,
+    String? paymentMode,
   }) async {
     try {
       final response = await _apiClient.dio.post('arzsuite/actividades/inscribir', data: {
@@ -148,6 +149,7 @@ class ActivitiesNotifier extends StateNotifier<AsyncValue<List<ActivityModel>>> 
         if (vigenciaDias != null) 'vigencia_dias': vigenciaDias,
         if (montoTotal != null) 'monto_total': montoTotal,
         if (resumenPaquete != null) 'resumen_paquete': resumenPaquete,
+        if (paymentMode != null) 'payment_mode': paymentMode,
       });
       var data = response.data;
       if (data is String) data = jsonDecode(data);

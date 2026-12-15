@@ -1161,11 +1161,16 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
       BuildContext context, WidgetRef ref, ProfileModel profile) {
     final bool canEdit = profile.canEditSensitiveData;
     final currentMember = ref.watch(authProvider);
-    final canViewAssociatedMembers = (currentMember?.isTitular ?? false) ||
-        (currentMember?.hasPermission('profile.associated_members') ?? false) ||
+    final bool isTitularUser =
+        profile.isTitular || (currentMember?.isTitular ?? false);
+    final bool canManageFamily = profile.canManageFamily ||
+        isTitularUser ||
         (currentMember?.hasPermission('manage_family') ?? false);
-    final canManageFamily = (currentMember?.isTitular ?? false) ||
-        (currentMember?.hasPermission('manage_family') ?? false);
+    final bool canViewAssociatedMembers =
+        profile.associatedMembers.isNotEmpty ||
+            canManageFamily ||
+            (currentMember?.hasPermission('profile.associated_members') ??
+                false);
 
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -1263,12 +1268,23 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
               canViewAssociatedMembers) ...[
             const SizedBox(height: 32),
             _buildSectionHeader(
-                context, 'Miembros Asociados', Icons.people_outline_rounded),
+                context, 'Tu Familia', Icons.people_outline_rounded),
+            if (canManageFamily) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Toca un familiar para elegir qué puede consultar, inscribir o pagar desde su cuenta en la app.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      height: 1.4,
+                    ),
+              ),
+            ],
             const SizedBox(height: 16),
             ...profile.associatedMembers.map((member) => Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: canManageFamily
-                      ? _buildFamilyMemberPermissions(context, ref, member)
+                      ? _buildFamilyMemberPermissions(
+                          context, ref, member, isTitularUser)
                       : _buildAssociatedCard(context, member),
                 )),
           ],
@@ -1729,212 +1745,286 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     );
   }
 
-  Widget _buildPermissionChip(
+  Widget _buildPermissionSwitchRow(
     BuildContext context, {
-    required String label,
+    required String title,
+    required String subtitle,
     required IconData icon,
     required bool isGranted,
     required ValueChanged<bool> onChanged,
+    bool showDivider = true,
   }) {
-    return FilterChip(
-      label: Text(label,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-      avatar: Icon(icon,
-          size: 16, color: isGranted ? Colors.white : AppTheme.primaryColor),
-      selected: isGranted,
-      onSelected: onChanged,
-      selectedColor: AppTheme.primaryColor,
-      checkmarkColor: Colors.transparent,
-      showCheckmark: false,
-      labelStyle:
-          TextStyle(color: isGranted ? Colors.white : AppTheme.neutral700),
-      backgroundColor: AppTheme.primaryColor.withOpacity(0.05),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-            color: isGranted
-                ? Colors.transparent
-                : AppTheme.primaryColor.withOpacity(0.2)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-    );
-  }
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
 
-  Widget _buildFamilyMemberPermissions(
-      BuildContext context, WidgetRef ref, SubMemberModel member) {
-    final String cleanName =
-        member.fullname.replaceFirst(RegExp(r'^\d+\s*'), '');
-    return Theme(
-      data: Theme.of(context).copyWith(
-        dividerColor: Colors.transparent,
-        listTileTheme: const ListTileThemeData(
-          dense: true,
-          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-          minVerticalPadding: 8,
-          horizontalTitleGap: 12,
-        ),
-      ),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-        leading: CircleAvatar(
-          radius: 18,
-          backgroundColor: AppTheme.primaryColor.withOpacity(0.1),
-          child: const Icon(Icons.person_outline_rounded,
-              size: 20, color: AppTheme.primaryColor),
-        ),
-        title: Text(cleanName,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-        subtitle: Text('${member.memberType} • ID: ${member.membershipNumber}',
-            style: const TextStyle(
-                fontSize: 11, color: AppTheme.neutral500, height: 1.2)),
-        childrenPadding: const EdgeInsets.only(left: 12, right: 12, bottom: 12),
-        children: [
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: AppTheme.primaryColor.withOpacity(0.03),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => onChanged(!isGranted),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
               children: [
-                _buildPermissionChip(
-                  context,
-                  label: 'Finanzas',
-                  icon: Icons.account_balance_wallet_outlined,
-                  isGranted: member.permissions.contains('financial.view'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'financial.view', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                _buildPermissionChip(
-                  context,
-                  label: 'Ficha Médica',
-                  icon: Icons.monitor_heart_outlined,
-                  isGranted: member.permissions.contains('health.medical_data'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'health.medical_data', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                /* TODO: Fase 2 - Permisos de Vehículos
-                _buildPermissionChip(
-                  context,
-                  label: 'Vehículos',
-                  icon: Icons.directions_car_outlined,
-                  isGranted: member.permissions.contains('profile.vehicles'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'profile.vehicles', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                */
-                _buildPermissionChip(
-                  context,
-                  label: 'Actividades',
-                  icon: Icons.sports_tennis_rounded,
-                  isGranted: member.permissions.contains('activities.enroll'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'activities.enroll', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                _buildPermissionChip(
-                  context,
-                  label: 'C. Verano',
-                  icon: Icons.wb_sunny_outlined,
-                  isGranted:
-                      member.permissions.contains('summer_course.enroll'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'summer_course.enroll', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                _buildPermissionChip(
-                  context,
-                  label: 'Agenda',
-                  icon: Icons.calendar_month_outlined,
-                  isGranted:
-                      member.permissions.contains('dashboard.agenda.view_all'),
-                  onChanged: (val) async {
-                    try {
-                      await ref
-                          .read(profileProvider.notifier)
-                          .updateFamilyMemberPermission(
-                              member.id, 'dashboard.agenda.view_all', val);
-                    } catch (e) {
-                      if (context.mounted)
-                        ToastAlerts.showError(
-                            context, 'Error al actualizar permiso');
-                    }
-                  },
-                ),
-                if (ref.read(authProvider)?.isTitular ?? false)
-                  _buildPermissionChip(
-                    context,
-                    label: 'Admin. Familiar',
-                    icon: Icons.family_restroom_rounded,
-                    isGranted: member.permissions.contains('manage_family'),
-                    onChanged: (val) async {
-                      try {
-                        await ref
-                            .read(profileProvider.notifier)
-                            .updateFamilyMemberPermission(
-                                member.id, 'manage_family', val);
-                      } catch (e) {
-                        if (context.mounted)
-                          ToastAlerts.showError(
-                              context, 'Error al actualizar permiso');
-                      }
-                    },
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: isGranted
+                        ? cs.primary.withValues(alpha: 0.14)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(10),
                   ),
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: isGranted ? cs.primary : cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: tt.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: tt.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Switch(
+                  value: isGranted,
+                  activeThumbColor: cs.onPrimary,
+                  activeTrackColor: cs.primary,
+                  onChanged: onChanged,
+                ),
               ],
             ),
           ),
-        ],
+        ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: 60,
+            endIndent: 12,
+            color: cs.outlineVariant.withValues(alpha: 0.5),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFamilyMemberPermissions(BuildContext context, WidgetRef ref,
+      SubMemberModel member, bool isTitularUser) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final String rawClean =
+        member.fullname.replaceFirst(RegExp(r'^\d+\s*'), '').trim();
+    final String cleanName = ClFormatters.memberName(
+        rawClean.isNotEmpty ? rawClean : '${member.firstName ?? ''} ${member.lastName ?? ''}'.trim());
+    final bool isMinor = member.age != null && member.age! < 18;
+
+    final List<String> metaParts = [
+      if (member.memberType.trim().isNotEmpty) member.memberType.trim(),
+      if (member.age != null)
+        '${member.age} ${member.age == 1 ? 'año' : 'años'}',
+      if (member.membershipNumber.trim().isNotEmpty)
+        'Socio ${member.membershipNumber.trim()}',
+    ];
+
+    const trackedKeys = <String>{
+      'activities.enroll',
+      'activities.pay',
+      'dashboard.agenda.view_all',
+      'financial.view',
+      'health.medical_data',
+      'summer_course.enroll',
+      'manage_family',
+    };
+    final Set<String> normalizedPerms = {...member.permissions};
+    if (normalizedPerms.contains('finance.pay')) {
+      normalizedPerms.add('activities.pay');
+    }
+    final int activeCount =
+        normalizedPerms.where((k) => trackedKeys.contains(k)).length;
+
+    Future<void> togglePerm(String key, bool val) async {
+      try {
+        await ref
+            .read(profileProvider.notifier)
+            .updateFamilyMemberPermission(member.id, key, val);
+      } catch (e) {
+        if (context.mounted) {
+          ToastAlerts.showError(context, 'No se pudo guardar el permiso');
+        }
+      }
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(AppTheme.borderRadiusGlobal),
+        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          dividerColor: Colors.transparent,
+        ),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          childrenPadding:
+              const EdgeInsets.only(left: 12, right: 12, bottom: 14),
+          leading: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.10),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              isMinor
+                  ? Icons.sentiment_satisfied_alt_rounded
+                  : Icons.person_outline_rounded,
+              size: 22,
+              color: cs.primary,
+            ),
+          ),
+          title: Text(
+            cleanName,
+            style: tt.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: cs.onSurface,
+            ),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  metaParts.join(' · '),
+                  style: tt.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    height: 1.3,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: activeCount > 0
+                        ? cs.primary.withValues(alpha: 0.12)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    activeCount == 0
+                        ? 'Sin permisos adicionales · Configurar'
+                        : '$activeCount ${activeCount == 1 ? 'permiso activo' : 'permisos activos'} · Configurar',
+                    style: tt.labelSmall?.copyWith(
+                      color: activeCount > 0 ? cs.primary : cs.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          children: [
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.45),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Inscribir actividades',
+                    subtitle: 'Inscribirse a clases y actividades deportivas',
+                    icon: Icons.sports_tennis_rounded,
+                    isGranted: normalizedPerms.contains('activities.enroll'),
+                    onChanged: (val) => togglePerm('activities.enroll', val),
+                  ),
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Pagos en la app',
+                    subtitle: 'Pagar clases y planes con costo desde la app',
+                    icon: Icons.credit_card_rounded,
+                    isGranted: normalizedPerms.contains('activities.pay'),
+                    onChanged: (val) => togglePerm('activities.pay', val),
+                  ),
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Agenda familiar',
+                    subtitle:
+                        'Ver las clases de toda la familia y cancelar lugares',
+                    icon: Icons.calendar_month_outlined,
+                    isGranted:
+                        normalizedPerms.contains('dashboard.agenda.view_all'),
+                    onChanged: (val) =>
+                        togglePerm('dashboard.agenda.view_all', val),
+                  ),
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Saldos y pagos',
+                    subtitle: 'Consultar estados de cuenta y movimientos',
+                    icon: Icons.receipt_long_outlined,
+                    isGranted: normalizedPerms.contains('financial.view'),
+                    onChanged: (val) => togglePerm('financial.view', val),
+                  ),
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Salud y expediente',
+                    subtitle: 'Consultar signos vitales y servicio médico',
+                    icon: Icons.monitor_heart_outlined,
+                    isGranted: normalizedPerms.contains('health.medical_data'),
+                    onChanged: (val) => togglePerm('health.medical_data', val),
+                  ),
+                  _buildPermissionSwitchRow(
+                    context,
+                    title: 'Curso de verano',
+                    subtitle: 'Registrar inscripciones en curso de verano',
+                    icon: Icons.wb_sunny_outlined,
+                    isGranted: normalizedPerms.contains('summer_course.enroll'),
+                    showDivider: isTitularUser,
+                    onChanged: (val) => togglePerm('summer_course.enroll', val),
+                  ),
+                  if (isTitularUser)
+                    _buildPermissionSwitchRow(
+                      context,
+                      title: 'Administrador familiar',
+                      subtitle:
+                          'Puede gestionar los permisos de otros dependientes',
+                      icon: Icons.family_restroom_rounded,
+                      isGranted: normalizedPerms.contains('manage_family'),
+                      showDivider: false,
+                      onChanged: (val) => togglePerm('manage_family', val),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3073,9 +3163,12 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                       final bool isPendingTab = _financeTabIndex == 0;
 
                       for (final h in rawHistory) {
-                        bool isPendingItem = h['status'] == 'pending' || h['status'] == 'overdue';
-                        if (isPendingTab == isPendingItem) {
-                          if (isPendingTab && h['status'] == 'overdue') hasOverdue = true;
+                        final st = (h['status'] ?? '').toString().toLowerCase();
+                        final bool matchesTab = isPendingTab
+                            ? (st == 'pending' || st == 'overdue')
+                            : (st == 'paid');
+                        if (matchesTab) {
+                          if (isPendingTab && st == 'overdue') hasOverdue = true;
                           final date = DateTime.tryParse(h["trandate"]?.toString() ?? "");
                           if (date != null) {
                             rawYearsSet.add(date.year.toString());
@@ -3096,8 +3189,11 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
 
                       bool hasItemsInFilter(String mKey) {
                         return rawHistory.any((h) {
-                          bool isPendingItem = h['status'] == 'pending' || h['status'] == 'overdue';
-                          if (isPendingTab == isPendingItem) {
+                          final st = (h['status'] ?? '').toString().toLowerCase();
+                          final bool matchesTab = isPendingTab
+                              ? (st == 'pending' || st == 'overdue')
+                              : (st == 'paid');
+                          if (matchesTab) {
                             final date = DateTime.tryParse(h["trandate"]?.toString() ?? "");
                             if (date != null) {
                               return date.year.toString() == mKey;
@@ -3108,11 +3204,14 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                       }
 
                       final List historyList = rawHistory.where((h) {
-                        bool isPendingItem = h['status'] == 'pending' || h['status'] == 'overdue';
-                        if (isPendingTab != isPendingItem) return false;
+                        final st = (h['status'] ?? '').toString().toLowerCase();
+                        final bool matchesTab = isPendingTab
+                            ? (st == 'pending' || st == 'overdue')
+                            : (st == 'paid');
+                        if (!matchesTab) return false;
 
                         if (activeFilter == 'Atrasados') {
-                          return isPendingTab && h['status'] == 'overdue';
+                          return isPendingTab && st == 'overdue';
                         } else {
                           final date = DateTime.tryParse(h["trandate"]?.toString() ?? "");
                           if (date != null) {

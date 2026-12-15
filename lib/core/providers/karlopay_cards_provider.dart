@@ -70,7 +70,7 @@ class KarloPaySavedCard {
   /// En Phone Wallet, KarloPay no expone fecha de expiración en `listCards`; mostramos el agregador/tipo.
   String get expiryLabel => cardTypeLabel;
 
-  int get expectedCvvLength => brand == 'amex' ? 4 : 3;
+  int get expectedCvvLength => 3;
 
   String get maskedSummary => '$brandLabel •••• $last4';
 
@@ -125,6 +125,24 @@ class KarloPaySavedCard {
     if (RegExp(r'^(5[1-5]|2[2-7])').hasMatch(digits)) return 'mastercard';
     if (RegExp(r'^3[47]').hasMatch(digits)) return 'amex';
     return 'card';
+  }
+
+  /// Valida algoritmo de Luhn para evitar enviar PANs mal tecleados antes de crear orden en KarloPay.
+  static bool isLuhnValid(String digits) {
+    final clean = digits.replaceAll(RegExp(r'\D'), '');
+    if (clean.length < 15 || clean.length > 16) return false;
+    int sum = 0;
+    bool alternate = false;
+    for (int i = clean.length - 1; i >= 0; i--) {
+      int n = int.parse(clean[i]);
+      if (alternate) {
+        n *= 2;
+        if (n > 9) n -= 9;
+      }
+      sum += n;
+      alternate = !alternate;
+    }
+    return sum % 10 == 0;
   }
 
   /// Valida que la fecha MM / AA no esté vencida respecto al mes/año actual.

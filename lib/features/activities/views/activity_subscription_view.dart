@@ -9,6 +9,7 @@ import 'package:app_arzsuite/core/providers/auth_provider.dart';
 import 'package:app_arzsuite/core/providers/karlopay_cards_provider.dart';
 import 'package:app_arzsuite/core/providers/terms_provider.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
+import 'package:app_arzsuite/core/utils/cl_cached_image.dart';
 import 'package:app_arzsuite/core/utils/cl_formatters.dart';
 import 'package:app_arzsuite/core/widgets/cl_backdrop.dart';
 import 'package:app_arzsuite/core/widgets/cl_components.dart';
@@ -454,9 +455,10 @@ class _ActivitySubscriptionViewState
                           children: [
                             ClHeroCover(
                               height: ClTokens.heroDetailHeight,
-                              image: resolvedBanner != null
-                                  ? NetworkImage(resolvedBanner)
-                                  : null,
+                              image: clCachedImageProvider(
+                                resolvedBanner,
+                                cacheWidth: 900,
+                              ),
                               eyebrow: eyebrow,
                               title: cleanTitle,
                             ),
@@ -953,7 +955,7 @@ class _ActivityEnrollmentWizardState
   final Set<int> _selectedBeneficiaryIds = {};
   bool _beneficiariesInitialized = false;
   int _selectedPackageIdx = 0; // 0 = 1 clase, 1 = 5 clases, 2 = 10 clases
-  String _paymentMethod = 'card_saved'; // 'card_saved' | 'card_new' | 'kiosk'
+  String _paymentMethod = 'card_new'; // 'card_saved' | 'card_new' | 'kiosk' | 'titular_request'
 
   TermsStatus? _termsStatus;
   bool _termsAccepted = true;
@@ -1035,6 +1037,19 @@ class _ActivityEnrollmentWizardState
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadTerms();
+      if (!mounted) return;
+      final canPay = _canPayDirectly();
+      final wallet = ref.read(karloPayWalletProvider);
+      final cards = ref.read(karloPayCardsProvider).valueOrNull ?? const [];
+      setState(() {
+        if (hasCost && !canPay) {
+          _paymentMethod = 'titular_request';
+        } else if (wallet.isSessionValid && cards.isNotEmpty) {
+          _paymentMethod = 'card_saved';
+        } else {
+          _paymentMethod = 'card_new';
+        }
+      });
     });
   }
 
@@ -1256,8 +1271,16 @@ class _ActivityEnrollmentWizardState
   }
 
   bool _canPayDirectly() {
+    final profile = ref.read(profileProvider).valueOrNull;
+    if (profile != null) {
+      if (profile.isTitular) return true;
+      if (profile.permissions.isNotEmpty) {
+        return profile.permissions.contains('finance.pay') ||
+            profile.permissions.contains('activities.pay');
+      }
+    }
     final member = ref.read(authProvider);
-    if (member == null) return true;
+    if (member == null) return false;
     if (member.isTitular) return true;
     return member.hasPermission('finance.pay') ||
         member.hasPermission('activities.pay');
@@ -1540,8 +1563,9 @@ class _ActivityEnrollmentWizardState
       final hasCost = widget.activity.tieneCosto &&
           ((widget.activity.monto ?? 0) > 0 ||
               widget.activity.planes.isNotEmpty);
-      final wantsDirectKarloPay =
-          hasCost && (_paymentMethod == 'card_saved' || _paymentMethod == 'card_new');
+      final isOfflineOrRequestHold =
+          _paymentMethod == 'kiosk' || _paymentMethod == 'titular_request';
+      final wantsDirectKarloPay = hasCost && !isOfflineOrRequestHold;
 
       final walletState = ref.read(karloPayWalletProvider);
       final savedCards =
@@ -1553,10 +1577,15 @@ class _ActivityEnrollmentWizardState
           activeSavedCard != null;
 
       if (wantsDirectKarloPay) {
+        if (!_canPayDirectly()) {
+          throw Exception(
+            'Tu cuenta no tiene permiso para pagar con tarjeta en la app. Solicita el pago al titular o paga en caja/kiosco.',
+          );
+        }
         if (_paymentMethod == 'card_saved' &&
             (!walletState.isSessionValid || activeSavedCard == null)) {
           throw Exception(
-            'Verifica tu código de WhatsApp y selecciona una tarjeta guardada, o elige "Pagar con otra tarjeta".',
+            'Selecciona una tarjeta guardada tras verificar tu código de WhatsApp, o llena los datos de tu tarjeta abajo.',
           );
         }
         if (useSavedCard) {
@@ -1579,6 +1608,11 @@ class _ActivityEnrollmentWizardState
           if (cleanDigits.length < 15) {
             throw Exception('Ingresa los 15 o 16 dígitos de tu tarjeta.');
           }
+          if (!KarloPaySavedCard.isLuhnValid(cleanDigits)) {
+            throw Exception(
+              'El número de tarjeta no es válido. Revisa los dígitos e intenta de nuevo.',
+            );
+          }
           if (holder.isEmpty) {
             throw Exception('Ingresa el nombre del titular de la tarjeta.');
           }
@@ -1587,8 +1621,8 @@ class _ActivityEnrollmentWizardState
               'Ingresa una fecha de vencimiento vigente (MM y AA de 2 dígitos).',
             );
           }
-          if (cvv.length < 3) {
-            throw Exception('Ingresa el código de seguridad (CVV).');
+          if (cvv.length != 3) {
+            throw Exception('Ingresa los 3 dígitos del código de seguridad (CVV).');
           }
           if (_saveNewCardForFuture && !walletState.canSaveNewCard) {
             throw Exception(
@@ -1630,6 +1664,14 @@ class _ActivityEnrollmentWizardState
       final primarySeat =
           needsSeat && _selectedLugares.isNotEmpty ? _selectedLugares.first : null;
 
+      final paymentMode = !hasCost
+          ? 'free'
+          : (_paymentMethod == 'kiosk'
+              ? 'kiosk'
+              : (_paymentMethod == 'titular_request'
+                  ? 'titular_request'
+                  : 'card'));
+
       // Si ya se había creado la inscripción en un intento previo donde solo falló el cargo bancario, reutilizarla
       Map<String, dynamic>? responseData = _pendingEnrollmentData;
       if (responseData == null) {
@@ -1646,6 +1688,7 @@ class _ActivityEnrollmentWizardState
                   vigenciaDias: hasCost ? selectedVigenciaDias : null,
                   montoTotal: hasCost ? pkgTotal : null,
                   resumenPaquete: hasCost ? pkgSummary : null,
+                  paymentMode: paymentMode,
                 );
         _pendingEnrollmentData = responseData;
       }
@@ -1747,6 +1790,14 @@ class _ActivityEnrollmentWizardState
         if (rawAuth != null && rawAuth.isNotEmpty) {
           authorizationCode = rawAuth;
         }
+        final confirmedPaymentId = chargeResult['payment_id'];
+        if (confirmedPaymentId == null &&
+            (authorizationCode == null || authorizationCode.isEmpty)) {
+          throw Exception(
+            'No se recibió confirmación bancaria del pago. Verifica los datos de tu tarjeta e intenta nuevamente.',
+          );
+        }
+        await ref.read(activitiesProvider.notifier).fetchActivities();
       }
 
       ref.invalidate(familyAgendaProvider);
@@ -1852,6 +1903,12 @@ class _ActivityEnrollmentWizardState
         return;
       }
 
+      if (hasCost && (paidCardSummary == null || paidCardSummary.isEmpty)) {
+        throw Exception(
+          'Debes completar los datos de tu tarjeta y el código CVV para confirmar el pago.',
+        );
+      }
+
       // Pantalla 3.6 Inscripción lista / 3.11 Pago listo
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -1874,11 +1931,13 @@ class _ActivityEnrollmentWizardState
     } catch (e) {
       if (mounted) {
         final rawErr = e.toString().replaceFirst('Exception: ', '').trim();
+        final errMsg = rawErr.isNotEmpty
+            ? rawErr
+            : 'Revisa tu conexión e intenta de nuevo.';
         setState(() {
-          _enrollmentError = rawErr.isNotEmpty
-              ? rawErr
-              : 'Revisa tu conexión e intenta de nuevo.';
+          _enrollmentError = errMsg;
         });
+        ToastAlerts.showError(context, errMsg);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -2065,14 +2124,20 @@ class _ActivityEnrollmentWizardState
             ((_packages[_selectedPackageIdx]['total'] as num).toDouble()) *
                 requiredSeats;
         final pkgTotal = pkgTotalNum.toStringAsFixed(0);
+        final canPayHere = _canPayDirectly();
         if (_enrollmentError != null) {
           ctaLabel = 'Intentar de nuevo';
         } else if (hasCost) {
-          ctaLabel = _paymentMethod == 'kiosk'
-              ? (requiredSeats > 1
-                  ? 'Apartar $_seatWordPlural'
-                  : 'Apartar mi $_seatWord')
-              : 'Pagar \$$pkgTotal';
+          if (_paymentMethod == 'kiosk') {
+            ctaLabel = requiredSeats > 1
+                ? 'Apartar $_seatWordPlural'
+                : 'Apartar mi $_seatWord';
+          } else if (_paymentMethod == 'titular_request' || !canPayHere) {
+            final titularFirst = titularName.split(' ').first;
+            ctaLabel = 'Enviar solicitud a $titularFirst';
+          } else {
+            ctaLabel = 'Pagar \$$pkgTotal';
+          }
         } else {
           ctaLabel = selectedCount > 1
               ? 'Confirmar $selectedCount inscripciones'
@@ -2083,7 +2148,8 @@ class _ActivityEnrollmentWizardState
             ? () {
                 if (hasCost &&
                     _paymentMethod != 'kiosk' &&
-                    !_canPayDirectly()) {
+                    _paymentMethod != 'titular_request' &&
+                    !canPayHere) {
                   _showNoPaymentPermissionSheet(selectedMembers, titularName);
                 } else {
                   _submitEnrollment(selectedMembers, titularName: titularName);
@@ -2213,6 +2279,20 @@ class _ActivityEnrollmentWizardState
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (currentStage == _WizardStage.reviewConfirm &&
+                          _enrollmentError != null) ...[
+                        Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: ClTokens.space3),
+                          child: ClBanner(
+                            title: hasCost
+                                ? 'Pago rechazado · No se realizó ningún cargo'
+                                : 'No pudimos guardar tu inscripción',
+                            message: _enrollmentError!,
+                            variant: ClBannerVariant.error,
+                          ),
+                        ),
+                      ],
                       if (currentStage == _WizardStage.seat &&
                           _selectedLugares.isNotEmpty) ...[
                         Padding(
@@ -2833,14 +2913,6 @@ class _ActivityEnrollmentWizardState
             style: tt.headlineLarge?.copyWith(color: cs.onSurface),
           ),
           const SizedBox(height: ClTokens.space4),
-          if (_enrollmentError != null) ...[
-            ClBanner(
-              title: 'No pudimos guardar tu inscripción',
-              message: _enrollmentError!,
-              variant: ClBannerVariant.error,
-            ),
-            const SizedBox(height: ClTokens.space4),
-          ],
           // Resumen compacto con precio (Hood 3.10)
           ClCard(
             child: Row(
@@ -2889,35 +2961,95 @@ class _ActivityEnrollmentWizardState
             style: context.clType.eyebrow.copyWith(color: cl.accent),
           ),
           const SizedBox(height: ClTokens.space3),
-          ClCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _PaymentOptionTile(
-                  selected: _paymentMethod == 'card_saved' || _paymentMethod == 'card_new',
-                  title: 'Tarjeta bancaria (Karlo Pay)',
-                  subtitle: 'Cargo inmediato con recibo digital',
-                  trailingIcon: Icons.credit_card_rounded,
-                  isTop: true,
-                  onTap: () => setState(() => _paymentMethod = 'card_saved'),
-                ),
-                Divider(color: cs.outlineVariant, height: 1),
-                _PaymentOptionTile(
-                  selected: _paymentMethod == 'kiosk',
-                  title: 'En caja o kiosco',
-                  subtitle: count > 1
-                      ? 'Te guardamos los $_seatWordPlural hasta las $holdTimeStr'
-                      : 'Te guardamos tu $_seatWord hasta las $holdTimeStr',
-                  trailingIcon: Icons.storefront_outlined,
-                  isBottom: true,
-                  onTap: () => setState(() => _paymentMethod = 'kiosk'),
-                ),
-              ],
+          if (!_canPayDirectly()) ...[
+            ClBanner(
+              title: 'Tu cuenta requiere autorización para pagar con tarjeta',
+              message:
+                  'Puedes solicitar al titular de tu membresía que autorice el pago desde su app, o apartar tu $_seatWord para pagar en caja o kiosco.',
+              variant: ClBannerVariant.info,
             ),
-          ),
-          if (_paymentMethod == 'card_saved' || _paymentMethod == 'card_new') ...[
-            const SizedBox(height: ClTokens.space5),
-            _buildKarloPayCardSection(context, selectedMembers, totalStr),
+            const SizedBox(height: ClTokens.space3),
+            ClCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  _PaymentOptionTile(
+                    selected: _paymentMethod == 'titular_request',
+                    title: 'Solicitar pago al titular',
+                    subtitle:
+                        'Te guardamos tu $_seatWord hasta las $holdTimeStr mientras autoriza el pago',
+                    trailingIcon: Icons.person_pin_rounded,
+                    isTop: true,
+                    onTap: () => setState(() {
+                      _pendingEnrollmentData = null;
+                      _paymentMethod = 'titular_request';
+                    }),
+                  ),
+                  Divider(color: cs.outlineVariant, height: 1),
+                  _PaymentOptionTile(
+                    selected: _paymentMethod == 'kiosk',
+                    title: 'En caja o kiosco',
+                    subtitle: count > 1
+                        ? 'Te guardamos los $_seatWordPlural hasta las $holdTimeStr'
+                        : 'Te guardamos tu $_seatWord hasta las $holdTimeStr',
+                    trailingIcon: Icons.storefront_outlined,
+                    isBottom: true,
+                    onTap: () => setState(() {
+                      _pendingEnrollmentData = null;
+                      _paymentMethod = 'kiosk';
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            ClCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  _PaymentOptionTile(
+                    selected: _paymentMethod == 'card_saved' ||
+                        _paymentMethod == 'card_new',
+                    title: 'Tarjeta bancaria (Karlo Pay)',
+                    subtitle: 'Cargo inmediato con recibo digital',
+                    trailingIcon: Icons.credit_card_rounded,
+                    isTop: true,
+                    onTap: () {
+                      final wallet = ref.read(karloPayWalletProvider);
+                      final cards =
+                          ref.read(karloPayCardsProvider).valueOrNull ??
+                              const [];
+                      setState(() {
+                        _pendingEnrollmentData = null;
+                        _paymentMethod =
+                            (wallet.isSessionValid && cards.isNotEmpty)
+                                ? 'card_saved'
+                                : 'card_new';
+                      });
+                    },
+                  ),
+                  Divider(color: cs.outlineVariant, height: 1),
+                  _PaymentOptionTile(
+                    selected: _paymentMethod == 'kiosk',
+                    title: 'En caja o kiosco',
+                    subtitle: count > 1
+                        ? 'Te guardamos los $_seatWordPlural hasta las $holdTimeStr'
+                        : 'Te guardamos tu $_seatWord hasta las $holdTimeStr',
+                    trailingIcon: Icons.storefront_outlined,
+                    isBottom: true,
+                    onTap: () => setState(() {
+                      _pendingEnrollmentData = null;
+                      _paymentMethod = 'kiosk';
+                    }),
+                  ),
+                ],
+              ),
+            ),
+            if (_paymentMethod == 'card_saved' ||
+                _paymentMethod == 'card_new') ...[
+              const SizedBox(height: ClTokens.space5),
+              _buildKarloPayCardSection(context, selectedMembers, totalStr),
+            ],
           ],
         ],
       );
@@ -3000,8 +3132,9 @@ class _ActivityEnrollmentWizardState
     final savedCards = savedCardsAsync.valueOrNull ?? const <KarloPaySavedCard>[];
     final activeSavedCard = _resolveActiveSavedCard(savedCards);
     final hasUnlockedCards = walletState.isSessionValid && savedCards.isNotEmpty;
-    final isUsingNewCard = _paymentMethod == 'card_new' ||
-        (walletState.isSessionValid && savedCards.isEmpty);
+    // Siempre mostrar el formulario de tarjeta (PAN, titular, MM/AA, CVV) cuando aún no se han desbloqueado tarjetas guardadas o cuando el socio eligió usar/guardar otra tarjeta
+    final isUsingNewCard =
+        !hasUnlockedCards || _paymentMethod == 'card_new';
 
     if (!_walletPhoneSyncedFromProfile &&
         _walletPhoneCtrl.text.isEmpty &&
@@ -3210,10 +3343,17 @@ class _ActivityEnrollmentWizardState
                                           .read(karloPayCardsProvider)
                                           .valueOrNull ??
                                       const [];
+                                  final hasDraftNewCard = _cardNumberCtrl.text
+                                          .replaceAll(RegExp(r'\D'), '')
+                                          .isNotEmpty ||
+                                      _saveNewCardForFuture;
                                   setState(() {
-                                    _paymentMethod = loaded.isNotEmpty
-                                        ? 'card_saved'
-                                        : 'card_new';
+                                    if (hasDraftNewCard || loaded.isEmpty) {
+                                      _paymentMethod = 'card_new';
+                                      _saveNewCardForFuture = true;
+                                    } else {
+                                      _paymentMethod = 'card_saved';
+                                    }
                                     _enrollmentError = null;
                                   });
                                 }
@@ -3241,27 +3381,6 @@ class _ActivityEnrollmentWizardState
                     style: tt.bodySmall?.copyWith(color: cs.error),
                   ),
                 ],
-                const SizedBox(height: ClTokens.space3),
-                Divider(color: cs.outlineVariant, height: 1),
-                const SizedBox(height: ClTokens.space2),
-                TextButton.icon(
-                  onPressed: () => setState(() {
-                    _paymentMethod =
-                        _paymentMethod == 'card_new' ? 'card_saved' : 'card_new';
-                    _enrollmentError = null;
-                  }),
-                  icon: Icon(
-                    _paymentMethod == 'card_new'
-                        ? Icons.expand_less_rounded
-                        : Icons.add_card_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    _paymentMethod == 'card_new'
-                        ? 'Ocultar formulario de tarjeta nueva'
-                        : 'Pagar directo con otra tarjeta (sin consultar guardadas)',
-                  ),
-                ),
               ],
             ),
           ),
@@ -3412,25 +3531,43 @@ class _ActivityEnrollmentWizardState
                 TextField(
                   controller: _cardNumberCtrl,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) {
+                    if (_enrollmentError != null) {
+                      setState(() => _enrollmentError = null);
+                    }
+                  },
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(16),
                   ],
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Número de tarjeta',
                     hintText: '0000 0000 0000 0000',
-                    prefixIcon: Icon(Icons.credit_card_rounded),
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    hintStyle: tt.bodyMedium?.copyWith(
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+                    ),
+                    prefixIcon: const Icon(Icons.credit_card_rounded),
                   ),
                 ),
                 const SizedBox(height: ClTokens.space3),
                 TextField(
                   controller: _cardHolderCtrl,
                   textCapitalization: TextCapitalization.characters,
+                  onChanged: (_) {
+                    if (_enrollmentError != null) {
+                      setState(() => _enrollmentError = null);
+                    }
+                  },
                   decoration: InputDecoration(
                     labelText: 'Nombre del titular',
                     hintText:
                         selectedMembers.firstOrNull?.cleanName.toUpperCase() ??
                             'COMO APARECE EN LA TARJETA',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    hintStyle: tt.bodyMedium?.copyWith(
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+                    ),
                     prefixIcon: const Icon(Icons.person_outline_rounded),
                   ),
                 ),
@@ -3441,13 +3578,27 @@ class _ActivityEnrollmentWizardState
                       child: TextField(
                         controller: _expMonthCtrl,
                         keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        onChanged: (_) {
+                          if (_enrollmentError != null) {
+                            setState(() => _enrollmentError = null);
+                          }
+                        },
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(2),
                         ],
-                        decoration: const InputDecoration(
-                          labelText: 'Mes (MM)',
-                          hintText: '12',
+                        decoration: InputDecoration(
+                          labelText: 'Mes',
+                          hintText: 'MM (12)',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 16,
+                          ),
+                          hintStyle: tt.bodyMedium?.copyWith(
+                            color: cs.onSurfaceVariant.withValues(alpha: 0.55),
+                          ),
                         ),
                       ),
                     ),
@@ -3456,13 +3607,27 @@ class _ActivityEnrollmentWizardState
                       child: TextField(
                         controller: _expYearCtrl,
                         keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        onChanged: (_) {
+                          if (_enrollmentError != null) {
+                            setState(() => _enrollmentError = null);
+                          }
+                        },
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(2),
                         ],
-                        decoration: const InputDecoration(
-                          labelText: 'Año (AA)',
-                          hintText: '28',
+                        decoration: InputDecoration(
+                          labelText: 'Año',
+                          hintText: 'AA (28)',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 16,
+                          ),
+                          hintStyle: tt.bodyMedium?.copyWith(
+                            color: cs.onSurfaceVariant.withValues(alpha: 0.55),
+                          ),
                         ),
                       ),
                     ),
@@ -3472,13 +3637,27 @@ class _ActivityEnrollmentWizardState
                         controller: _cvvCtrl,
                         keyboardType: TextInputType.number,
                         obscureText: true,
+                        textAlign: TextAlign.center,
+                        onChanged: (_) {
+                          if (_enrollmentError != null) {
+                            setState(() => _enrollmentError = null);
+                          }
+                        },
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(4),
+                          LengthLimitingTextInputFormatter(3),
                         ],
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'CVV',
                           hintText: '123',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 16,
+                          ),
+                          hintStyle: tt.bodyMedium?.copyWith(
+                            color: cs.onSurfaceVariant.withValues(alpha: 0.55),
+                          ),
                         ),
                       ),
                     ),
@@ -3488,8 +3667,23 @@ class _ActivityEnrollmentWizardState
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   value: _saveNewCardForFuture,
-                  onChanged: (val) =>
-                      setState(() => _saveNewCardForFuture = val),
+                  onChanged: (val) async {
+                    setState(() => _saveNewCardForFuture = val);
+                    if (val &&
+                        !walletState.canSaveNewCard &&
+                        !walletState.otpSent &&
+                        !walletState.isSendingOtp) {
+                      final sent = await ref
+                          .read(karloPayWalletProvider.notifier)
+                          .sendOtp(purpose: 'save_card');
+                      if (sent && context.mounted) {
+                        ToastAlerts.showSuccess(
+                          context,
+                          'Te enviamos un código por WhatsApp. Ingrésalo arriba en "Código WhatsApp" para autorizar el guardado de tu tarjeta.',
+                        );
+                      }
+                    }
+                  },
                   title: Text(
                     'Guardar tarjeta en mi Phone Wallet',
                     style: tt.bodyMedium?.copyWith(
@@ -3500,7 +3694,7 @@ class _ActivityEnrollmentWizardState
                   subtitle: Text(
                     walletState.canSaveNewCard
                         ? 'Quedará asociada a tu celular +52 ${walletState.phoneNumber} en Karlo Pay.'
-                        : 'Requiere verificar primero tu celular con código de WhatsApp arriba.',
+                        : 'Al activar esta opción, valida el código de WhatsApp arriba y captura los datos de tu tarjeta.',
                     style: tt.bodySmall?.copyWith(
                       color: walletState.canSaveNewCard
                           ? cl.accent
@@ -3878,14 +4072,19 @@ class _SavedCardSelectorTile extends StatelessWidget {
                           textAlign: TextAlign.center,
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly,
-                            LengthLimitingTextInputFormatter(
-                              card.expectedCvvLength,
-                            ),
+                            LengthLimitingTextInputFormatter(3),
                           ],
                           decoration: InputDecoration(
                             labelText: 'CVV',
-                            hintText:
-                                card.expectedCvvLength == 4 ? '1234' : '123',
+                            hintText: '123',
+                            floatingLabelBehavior: FloatingLabelBehavior.always,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 14,
+                            ),
+                            hintStyle: tt.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.55),
+                            ),
                             isDense: true,
                           ),
                         ),
@@ -4271,12 +4470,25 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
                               child: TextField(
                                 controller: mmCtrl,
                                 keyboardType: TextInputType.number,
+                                textAlign: TextAlign.center,
                                 inputFormatters: [
                                   FilteringTextInputFormatter.digitsOnly,
                                   LengthLimitingTextInputFormatter(2),
                                 ],
-                                decoration:
-                                    const InputDecoration(labelText: 'MM'),
+                                decoration: InputDecoration(
+                                  labelText: 'Mes',
+                                  hintText: 'MM',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 16,
+                                  ),
+                                  hintStyle: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(width: ClTokens.space3),
@@ -4284,12 +4496,25 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
                               child: TextField(
                                 controller: yyCtrl,
                                 keyboardType: TextInputType.number,
+                                textAlign: TextAlign.center,
                                 inputFormatters: [
                                   FilteringTextInputFormatter.digitsOnly,
                                   LengthLimitingTextInputFormatter(2),
                                 ],
-                                decoration:
-                                    const InputDecoration(labelText: 'AA'),
+                                decoration: InputDecoration(
+                                  labelText: 'Año',
+                                  hintText: 'AA',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 16,
+                                  ),
+                                  hintStyle: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(width: ClTokens.space3),
@@ -4298,12 +4523,25 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
                                 controller: cvvCtrl,
                                 keyboardType: TextInputType.number,
                                 obscureText: true,
+                                textAlign: TextAlign.center,
                                 inputFormatters: [
                                   FilteringTextInputFormatter.digitsOnly,
-                                  LengthLimitingTextInputFormatter(4),
+                                  LengthLimitingTextInputFormatter(3),
                                 ],
-                                decoration:
-                                    const InputDecoration(labelText: 'CVV'),
+                                decoration: InputDecoration(
+                                  labelText: 'CVV',
+                                  hintText: '123',
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 16,
+                                  ),
+                                  hintStyle: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -4953,7 +5191,7 @@ class _EnrollmentSuccessScreen extends StatelessWidget {
                 children: [
                   ClHeroCover(
                     height: ClTokens.heroHeight,
-                    image: bannerUrl != null ? NetworkImage(bannerUrl!) : null,
+                    image: clCachedImageProvider(bannerUrl, cacheWidth: 900),
                     topBadge: Container(
                       width: 40,
                       height: 40,

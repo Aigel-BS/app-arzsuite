@@ -4,6 +4,7 @@ import 'package:app_arzsuite/core/theme/app_theme.dart';
 import 'package:app_arzsuite/core/providers/auth_provider.dart';
 import 'package:app_arzsuite/core/widgets/main_layout.dart';
 import 'package:app_arzsuite/features/activities/views/activities_list_view.dart';
+import 'package:app_arzsuite/features/profile/providers/profile_provider.dart';
 
 class ActivitiesDashboardView extends ConsumerWidget {
   const ActivitiesDashboardView({super.key});
@@ -11,7 +12,10 @@ class ActivitiesDashboardView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentMember = ref.watch(authProvider);
-    final hasPermission = currentMember?.hasPermission('activities.enroll') ?? false;
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final hasPermission = (currentMember?.hasPermission('activities.enroll') ?? false) ||
+        (profile?.isTitular ?? false) ||
+        (profile?.permissions.contains('activities.enroll') ?? false);
 
     if (!hasPermission) {
       return MainLayout(

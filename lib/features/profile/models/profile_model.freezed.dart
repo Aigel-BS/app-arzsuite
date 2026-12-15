@@ -58,6 +58,12 @@ mixin _$ProfileModel {
   List<Map<String, dynamic>> get vehicles => throw _privateConstructorUsedError;
   @JsonKey(name: 'club_access')
   List<int> get clubAccess => throw _privateConstructorUsedError;
+  @JsonKey(name: 'is_titular')
+  bool get isTitular => throw _privateConstructorUsedError;
+  @JsonKey(name: 'can_manage_family')
+  bool get canManageFamily => throw _privateConstructorUsedError;
+  @JsonKey(name: 'permissions')
+  List<String> get permissions => throw _privateConstructorUsedError;
 
   /// Serializes this ProfileModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
@@ -100,7 +106,10 @@ abstract class $ProfileModelCopyWith<$Res> {
       @JsonKey(name: 'legal_beneficiaries')
       List<Map<String, dynamic>> legalBeneficiaries,
       @JsonKey(name: 'vehicles') List<Map<String, dynamic>> vehicles,
-      @JsonKey(name: 'club_access') List<int> clubAccess});
+      @JsonKey(name: 'club_access') List<int> clubAccess,
+      @JsonKey(name: 'is_titular') bool isTitular,
+      @JsonKey(name: 'can_manage_family') bool canManageFamily,
+      @JsonKey(name: 'permissions') List<String> permissions});
 
   $ProfileSettingsModelCopyWith<$Res> get settings;
 }
@@ -143,6 +152,9 @@ class _$ProfileModelCopyWithImpl<$Res, $Val extends ProfileModel>
     Object? legalBeneficiaries = null,
     Object? vehicles = null,
     Object? clubAccess = null,
+    Object? isTitular = null,
+    Object? canManageFamily = null,
+    Object? permissions = null,
   }) {
     return _then(_value.copyWith(
       id: null == id
@@ -237,6 +249,18 @@ class _$ProfileModelCopyWithImpl<$Res, $Val extends ProfileModel>
           ? _value.clubAccess
           : clubAccess // ignore: cast_nullable_to_non_nullable
               as List<int>,
+      isTitular: null == isTitular
+          ? _value.isTitular
+          : isTitular // ignore: cast_nullable_to_non_nullable
+              as bool,
+      canManageFamily: null == canManageFamily
+          ? _value.canManageFamily
+          : canManageFamily // ignore: cast_nullable_to_non_nullable
+              as bool,
+      permissions: null == permissions
+          ? _value.permissions
+          : permissions // ignore: cast_nullable_to_non_nullable
+              as List<String>,
     ) as $Val);
   }
 
@@ -284,7 +308,10 @@ abstract class _$$ProfileModelImplCopyWith<$Res>
       @JsonKey(name: 'legal_beneficiaries')
       List<Map<String, dynamic>> legalBeneficiaries,
       @JsonKey(name: 'vehicles') List<Map<String, dynamic>> vehicles,
-      @JsonKey(name: 'club_access') List<int> clubAccess});
+      @JsonKey(name: 'club_access') List<int> clubAccess,
+      @JsonKey(name: 'is_titular') bool isTitular,
+      @JsonKey(name: 'can_manage_family') bool canManageFamily,
+      @JsonKey(name: 'permissions') List<String> permissions});
 
   @override
   $ProfileSettingsModelCopyWith<$Res> get settings;
@@ -326,6 +353,9 @@ class __$$ProfileModelImplCopyWithImpl<$Res>
     Object? legalBeneficiaries = null,
     Object? vehicles = null,
     Object? clubAccess = null,
+    Object? isTitular = null,
+    Object? canManageFamily = null,
+    Object? permissions = null,
   }) {
     return _then(_$ProfileModelImpl(
       id: null == id
@@ -420,6 +450,18 @@ class __$$ProfileModelImplCopyWithImpl<$Res>
           ? _value._clubAccess
           : clubAccess // ignore: cast_nullable_to_non_nullable
               as List<int>,
+      isTitular: null == isTitular
+          ? _value.isTitular
+          : isTitular // ignore: cast_nullable_to_non_nullable
+              as bool,
+      canManageFamily: null == canManageFamily
+          ? _value.canManageFamily
+          : canManageFamily // ignore: cast_nullable_to_non_nullable
+              as bool,
+      permissions: null == permissions
+          ? _value._permissions
+          : permissions // ignore: cast_nullable_to_non_nullable
+              as List<String>,
     ));
   }
 }
@@ -455,13 +497,18 @@ class _$ProfileModelImpl implements _ProfileModel {
       final List<Map<String, dynamic>> legalBeneficiaries = const [],
       @JsonKey(name: 'vehicles')
       final List<Map<String, dynamic>> vehicles = const [],
-      @JsonKey(name: 'club_access') final List<int> clubAccess = const []})
+      @JsonKey(name: 'club_access') final List<int> clubAccess = const [],
+      @JsonKey(name: 'is_titular') this.isTitular = false,
+      @JsonKey(name: 'can_manage_family') this.canManageFamily = false,
+      @JsonKey(name: 'permissions')
+      final List<String> permissions = const []})
       : _personalAddress = personalAddress,
         _fiscalData = fiscalData,
         _associatedMembers = associatedMembers,
         _legalBeneficiaries = legalBeneficiaries,
         _vehicles = vehicles,
-        _clubAccess = clubAccess;
+        _clubAccess = clubAccess,
+        _permissions = permissions;
 
   factory _$ProfileModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$ProfileModelImplFromJson(json);
@@ -567,8 +614,23 @@ class _$ProfileModelImpl implements _ProfileModel {
   }
 
   @override
+  @JsonKey(name: 'is_titular')
+  final bool isTitular;
+  @override
+  @JsonKey(name: 'can_manage_family')
+  final bool canManageFamily;
+  final List<String> _permissions;
+  @override
+  @JsonKey(name: 'permissions')
+  List<String> get permissions {
+    if (_permissions is EqualUnmodifiableListView) return _permissions;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_permissions);
+  }
+
+  @override
   String toString() {
-    return 'ProfileModel(id: $id, entityid: $entityid, fullname: $fullname, firstName: $firstName, lastName: $lastName, email: $email, phone: $phone, rfc: $rfc, curp: $curp, address: $address, birthDate: $birthDate, age: $age, genero: $genero, profilePicture: $profilePicture, patrimonialConditionId: $patrimonialConditionId, canEditSensitiveData: $canEditSensitiveData, personalAddress: $personalAddress, fiscalData: $fiscalData, settings: $settings, associatedMembers: $associatedMembers, legalBeneficiaries: $legalBeneficiaries, vehicles: $vehicles, clubAccess: $clubAccess)';
+    return 'ProfileModel(id: $id, entityid: $entityid, fullname: $fullname, firstName: $firstName, lastName: $lastName, email: $email, phone: $phone, rfc: $rfc, curp: $curp, address: $address, birthDate: $birthDate, age: $age, genero: $genero, profilePicture: $profilePicture, patrimonialConditionId: $patrimonialConditionId, canEditSensitiveData: $canEditSensitiveData, personalAddress: $personalAddress, fiscalData: $fiscalData, settings: $settings, associatedMembers: $associatedMembers, legalBeneficiaries: $legalBeneficiaries, vehicles: $vehicles, clubAccess: $clubAccess, isTitular: $isTitular, canManageFamily: $canManageFamily, permissions: $permissions)';
   }
 
   @override
@@ -612,7 +674,13 @@ class _$ProfileModelImpl implements _ProfileModel {
                 .equals(other._legalBeneficiaries, _legalBeneficiaries) &&
             const DeepCollectionEquality().equals(other._vehicles, _vehicles) &&
             const DeepCollectionEquality()
-                .equals(other._clubAccess, _clubAccess));
+                .equals(other._clubAccess, _clubAccess) &&
+            (identical(other.isTitular, isTitular) ||
+                other.isTitular == isTitular) &&
+            (identical(other.canManageFamily, canManageFamily) ||
+                other.canManageFamily == canManageFamily) &&
+            const DeepCollectionEquality()
+                .equals(other._permissions, _permissions));
   }
 
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -641,7 +709,10 @@ class _$ProfileModelImpl implements _ProfileModel {
         const DeepCollectionEquality().hash(_associatedMembers),
         const DeepCollectionEquality().hash(_legalBeneficiaries),
         const DeepCollectionEquality().hash(_vehicles),
-        const DeepCollectionEquality().hash(_clubAccess)
+        const DeepCollectionEquality().hash(_clubAccess),
+        isTitular,
+        canManageFamily,
+        const DeepCollectionEquality().hash(_permissions)
       ]);
 
   /// Create a copy of ProfileModel
@@ -688,8 +759,11 @@ abstract class _ProfileModel implements ProfileModel {
       @JsonKey(name: 'legal_beneficiaries')
       final List<Map<String, dynamic>> legalBeneficiaries,
       @JsonKey(name: 'vehicles') final List<Map<String, dynamic>> vehicles,
-      @JsonKey(name: 'club_access')
-      final List<int> clubAccess}) = _$ProfileModelImpl;
+      @JsonKey(name: 'club_access') final List<int> clubAccess,
+      @JsonKey(name: 'is_titular') final bool isTitular,
+      @JsonKey(name: 'can_manage_family') final bool canManageFamily,
+      @JsonKey(name: 'permissions')
+      final List<String> permissions}) = _$ProfileModelImpl;
 
   factory _ProfileModel.fromJson(Map<String, dynamic> json) =
       _$ProfileModelImpl.fromJson;
@@ -752,6 +826,15 @@ abstract class _ProfileModel implements ProfileModel {
   @override
   @JsonKey(name: 'club_access')
   List<int> get clubAccess;
+  @override
+  @JsonKey(name: 'is_titular')
+  bool get isTitular;
+  @override
+  @JsonKey(name: 'can_manage_family')
+  bool get canManageFamily;
+  @override
+  @JsonKey(name: 'permissions')
+  List<String> get permissions;
 
   /// Create a copy of ProfileModel
   /// with the given fields replaced by the non-null parameter values.

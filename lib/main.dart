@@ -38,6 +38,8 @@ void main() async {
   );
 }
 
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
 class ArzSuiteApp extends ConsumerStatefulWidget {
   const ArzSuiteApp({super.key});
 
@@ -48,7 +50,7 @@ class ArzSuiteApp extends ConsumerStatefulWidget {
 class _ArzSuiteAppState extends ConsumerState<ArzSuiteApp>
     with WidgetsBindingObserver {
   DateTime? _pausedTime;
-  static const _timeoutDuration = Duration(minutes: 1);
+  static const _timeoutDuration = Duration(minutes: 15);
 
   @override
   void initState() {
@@ -75,6 +77,10 @@ class _ArzSuiteAppState extends ConsumerState<ArzSuiteApp>
         final elapsed = DateTime.now().difference(_pausedTime!);
         if (elapsed > _timeoutDuration) {
           ref.read(authProvider.notifier).lockSession();
+          appNavigatorKey.currentState?.pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const LoginView()),
+            (_) => false,
+          );
         }
         _pausedTime = null;
       }
@@ -87,6 +93,7 @@ class _ArzSuiteAppState extends ConsumerState<ArzSuiteApp>
     final themeMode = ref.watch(themeProvider);
 
     return MaterialApp(
+      navigatorKey: appNavigatorKey,
       title: 'Centro Libanés',
       debugShowCheckedModeBanner: false,
       localizationsDelegates: const [

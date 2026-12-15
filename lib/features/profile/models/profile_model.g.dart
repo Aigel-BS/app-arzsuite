@@ -45,6 +45,12 @@ _$ProfileModelImpl _$$ProfileModelImplFromJson(Map<String, dynamic> json) =>
               ?.map((e) => (e as num).toInt())
               .toList() ??
           const [],
+      isTitular: json['is_titular'] as bool? ?? false,
+      canManageFamily: json['can_manage_family'] as bool? ?? false,
+      permissions: (json['permissions'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
     );
 
 Map<String, dynamic> _$$ProfileModelImplToJson(_$ProfileModelImpl instance) =>
@@ -72,4 +78,7 @@ Map<String, dynamic> _$$ProfileModelImplToJson(_$ProfileModelImpl instance) =>
       'legal_beneficiaries': instance.legalBeneficiaries,
       'vehicles': instance.vehicles,
       'club_access': instance.clubAccess,
+      'is_titular': instance.isTitular,
+      'can_manage_family': instance.canManageFamily,
+      'permissions': instance.permissions,
     };

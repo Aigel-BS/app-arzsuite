@@ -1173,63 +1173,69 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
                         ),
                         const SizedBox(height: ClTokens.space4),
                         // Filtros por persona ("Mías", "Toda la familia", familiares)
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              ClFilterChip(
-                                label: 'Mías',
-                                selected: _selectedMemberFilter == 'ME',
-                                onTap: () {
-                                  setState(() => _selectedMemberFilter = 'ME');
-                                  final nextList = myId.isNotEmpty
-                                      ? items
-                                          .where((i) => i.socioId == myId)
-                                          .toList()
-                                      : items;
-                                  _syncSelectedDayToNearestClass(nextList, days);
-                                },
-                              ),
-                              const SizedBox(width: ClTokens.space3),
-                              ClFilterChip(
-                                label: 'Toda la familia',
-                                selected: _selectedMemberFilter == 'ALL',
-                                onTap: () {
-                                  setState(() => _selectedMemberFilter = 'ALL');
-                                  _syncSelectedDayToNearestClass(items, days);
-                                },
-                              ),
-                              ...familyMap.entries
-                                  .where((e) => e.key != myId)
-                                  .map((entry) {
-                                final first = entry.value.split(' ').first;
-                                return Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: ClTokens.space3,
-                                  ),
-                                  child: ClFilterChip(
-                                    label: first,
-                                    selected:
-                                        _selectedMemberFilter == entry.key,
-                                    onTap: () {
-                                      setState(
-                                        () => _selectedMemberFilter = entry.key,
-                                      );
-                                      final famItems = items
-                                          .where((i) => i.socioId == entry.key)
-                                          .toList();
-                                      _syncSelectedDayToNearestClass(
-                                        famItems,
-                                        days,
-                                      );
-                                    },
-                                  ),
-                                );
-                              }),
-                            ],
+                        if ((profile?.isTitular ?? false) ||
+                            (currentMember?.isTitular ?? false) ||
+                            (currentMember?.hasPermission('dashboard.agenda.view_all') ?? false) ||
+                            (currentMember?.hasPermission('manage_family') ?? false) ||
+                            familyMap.keys.any((k) => k != myId)) ...[
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                ClFilterChip(
+                                  label: 'Mías',
+                                  selected: _selectedMemberFilter == 'ME',
+                                  onTap: () {
+                                    setState(() => _selectedMemberFilter = 'ME');
+                                    final nextList = myId.isNotEmpty
+                                        ? items
+                                            .where((i) => i.socioId == myId)
+                                            .toList()
+                                        : items;
+                                    _syncSelectedDayToNearestClass(nextList, days);
+                                  },
+                                ),
+                                const SizedBox(width: ClTokens.space3),
+                                ClFilterChip(
+                                  label: 'Toda la familia',
+                                  selected: _selectedMemberFilter == 'ALL',
+                                  onTap: () {
+                                    setState(() => _selectedMemberFilter = 'ALL');
+                                    _syncSelectedDayToNearestClass(items, days);
+                                  },
+                                ),
+                                ...familyMap.entries
+                                    .where((e) => e.key != myId)
+                                    .map((entry) {
+                                  final first = entry.value.split(' ').first;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(
+                                      left: ClTokens.space3,
+                                    ),
+                                    child: ClFilterChip(
+                                      label: first,
+                                      selected:
+                                          _selectedMemberFilter == entry.key,
+                                      onTap: () {
+                                        setState(
+                                          () => _selectedMemberFilter = entry.key,
+                                        );
+                                        final famItems = items
+                                            .where((i) => i.socioId == entry.key)
+                                            .toList();
+                                        _syncSelectedDayToNearestClass(
+                                          famItems,
+                                          days,
+                                        );
+                                      },
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: ClTokens.space4),
+                          const SizedBox(height: ClTokens.space4),
+                        ],
                         // Selector segmentado ("Próximas" / "Pasadas")
                         ClSegmentedControl<String>(
                           values: const ['Próximas', 'Pasadas'],

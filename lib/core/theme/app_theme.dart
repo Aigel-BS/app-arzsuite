@@ -213,6 +213,7 @@ class AppTheme {
         ),
         labelStyle: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
         hintStyle: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
+        errorMaxLines: 4,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ClTokens.radiusMedium),
           borderSide: BorderSide(color: colorScheme.outline, width: 1),
@@ -384,6 +385,7 @@ class AppTheme {
         ),
         labelStyle: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
         hintStyle: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
+        errorMaxLines: 4,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ClTokens.radiusMedium),
           borderSide: BorderSide(color: colorScheme.outline, width: 1),

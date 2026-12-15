@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/providers/api_client_notifier.dart';
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/global_providers.dart';
 import '../models/profile_model.dart';
 import '../models/profile_settings_model.dart';
@@ -9,15 +10,17 @@ import '../models/profile_settings_model.dart';
 final profileProvider = StateNotifierProvider.autoDispose<ProfileNotifier, AsyncValue<ProfileModel?>>((ref) {
   final apiClient = ref.watch(apiClientNotifierProvider);
   final prefs = ref.watch(sharedPreferencesProvider);
-  return ProfileNotifier(apiClient, prefs);
+  final authNotifier = ref.read(authProvider.notifier);
+  return ProfileNotifier(apiClient, prefs, authNotifier);
 });
 
 class ProfileNotifier extends StateNotifier<AsyncValue<ProfileModel?>> {
   final dynamic _apiClient;
   final SharedPreferences _prefs;
+  final AuthNotifier _authNotifier;
   static const _cacheKey = 'cache_profile_json_v1';
 
-  ProfileNotifier(this._apiClient, this._prefs)
+  ProfileNotifier(this._apiClient, this._prefs, this._authNotifier)
       : super(_loadCached(_prefs)) {
     fetchProfile(isBackgroundRefresh: state.hasValue && state.value != null);
   }
@@ -53,6 +56,23 @@ class ProfileNotifier extends StateNotifier<AsyncValue<ProfileModel?>> {
         _prefs.setString(_cacheKey, jsonEncode(dataMap));
         final profile = ProfileModel.fromJson(dataMap);
         state = AsyncValue.data(profile);
+        if (dataMap.containsKey('is_titular') || profile.associatedMembers.isNotEmpty) {
+          final effectiveTitular = profile.isTitular ||
+              (!dataMap.containsKey('is_titular') && profile.associatedMembers.isNotEmpty);
+          _authNotifier.syncFromProfile(
+            id: profile.id,
+            entityid: profile.entityid,
+            fullname: profile.fullname,
+            firstName: profile.firstName,
+            lastName: profile.lastName,
+            email: profile.email,
+            phone: profile.phone,
+            age: profile.age,
+            isTitular: effectiveTitular,
+            permissions: profile.permissions,
+            activeToken: _apiClient.token?.toString(),
+          );
+        }
       } else if (!(state.hasValue && state.value != null)) {
         state = AsyncError(responseData['message'] ?? 'Error desconocido', StackTrace.current);
       }
@@ -245,6 +265,7 @@ class ProfileNotifier extends StateNotifier<AsyncValue<ProfileModel?>> {
       if (responseData['success'] != true) {
         throw Exception(responseData['message'] ?? 'Error desconocido');
       }
+      await fetchProfile(isBackgroundRefresh: true);
     } catch (e) {
       await fetchProfile(isBackgroundRefresh: true);
       rethrow;

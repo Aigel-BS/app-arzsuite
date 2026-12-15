@@ -4,6 +4,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:app_arzsuite/core/network/api_endpoints.dart';
 import 'package:app_arzsuite/core/theme/app_theme.dart';
+import 'package:app_arzsuite/core/utils/cl_cached_image.dart';
 import 'package:app_arzsuite/core/utils/cl_formatters.dart';
 import 'package:app_arzsuite/core/widgets/cl_components.dart';
 import 'package:app_arzsuite/core/widgets/responsive_container.dart';
@@ -617,356 +618,421 @@ class _ActivitiesListViewState extends ConsumerState<ActivitiesListView> {
     final asyncActivities = ref.watch(activitiesProvider);
     final favoriteIds = ref.watch(favoriteActivityIdsProvider);
 
-    final content = SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      child: ResponsiveContainer(
-        padding: 0,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.useLayout && !widget.isSubscribed) ...[
-              const SizedBox(height: ClTokens.space2),
-              // En 3.1 Catálogo, la barra principal lleva el logotipo y Mi Carnet QR
-              ClMainTopBar(
-                onCarnetTap: () => _openCarnet(context),
-                extraActions: [
-                  ClIconButton(
-                    icon: Icons.event_note_rounded,
-                    semanticLabel: 'Mis clases',
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const MisClasesScreen(),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: ClTokens.space2),
-                ],
-              ),
-            ] else if (widget.isSubscribed) ...[
-              const ClDetailTopBar(title: 'Mis actividades'),
-            ],
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: ClTokens.marginCompact,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: ClTokens.space4),
-                  Text(
-                    widget.isSubscribed
-                        ? 'Mis actividades'
-                        : 'Todo el club, a tu ritmo',
-                    style: tt.headlineLarge?.copyWith(color: cs.onSurface),
-                  ),
-                  if (!widget.isSubscribed) ...[
-                    const SizedBox(height: ClTokens.space4),
-                    // Buscador en forma de píldora (3.1 Catálogo)
-                    TextField(
-                      controller: _searchController,
-                      onChanged: (val) {
-                        setState(() => _searchQuery = val.trim().toLowerCase());
-                      },
-                      style: tt.bodyLarge?.copyWith(color: cs.onSurface),
-                      decoration: InputDecoration(
-                        hintText: 'Actividad, profesor o lugar',
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
-                                icon: Icon(
-                                  Icons.close_rounded,
+    final content = ResponsiveContainer(
+      padding: 0,
+      child: LayoutBuilder(
+        builder: (context, outerConstraints) {
+          final innerWidth =
+              (outerConstraints.maxWidth - (ClTokens.marginCompact * 2))
+                  .clamp(200.0, double.infinity);
+          final cols = innerWidth >= 700 ? 3 : 2;
+          final itemWidth =
+              (innerWidth - (ClTokens.gutter * (cols - 1))) / cols;
+          final tileHeight = (itemWidth * 1.38).clamp(228.0, 264.0);
+          final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
+          final targetCacheWidth = (itemWidth * dpr).round().clamp(320, 768);
+
+          final List<ActivityModel>? filteredList = asyncActivities.maybeWhen(
+            data: (activities) => _applyFilters(
+              activities,
+              weekdays: _selectedWeekdays,
+              timeSlot: _selectedTimeSlot,
+              audience: _selectedAudience,
+              club: _selectedClub,
+              onlyToday: _onlyToday,
+              onlyFavorites: _onlyFavorites,
+              favoriteIds: favoriteIds,
+              query: _searchQuery,
+              profile: profile,
+            ),
+            orElse: () => null,
+          );
+
+          return CustomScrollView(
+            physics: const BouncingScrollPhysics(),
+            cacheExtent: 680,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.useLayout && !widget.isSubscribed) ...[
+                      const SizedBox(height: ClTokens.space2),
+                      // En 3.1 Catálogo, la barra principal lleva el logotipo y Mi Carnet QR
+                      ClMainTopBar(
+                        onCarnetTap: () => _openCarnet(context),
+                        extraActions: [
+                          ClIconButton(
+                            icon: Icons.event_note_rounded,
+                            semanticLabel: 'Mis clases',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const MisClasesScreen(),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: ClTokens.space2),
+                        ],
+                      ),
+                    ] else if (widget.isSubscribed) ...[
+                      const ClDetailTopBar(title: 'Mis actividades'),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ClTokens.marginCompact,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: ClTokens.space4),
+                          Text(
+                            widget.isSubscribed
+                                ? 'Mis actividades'
+                                : 'Todo el club, a tu ritmo',
+                            style: tt.headlineLarge
+                                ?.copyWith(color: cs.onSurface),
+                          ),
+                          if (!widget.isSubscribed) ...[
+                            const SizedBox(height: ClTokens.space4),
+                            // Buscador en forma de píldora (3.1 Catálogo)
+                            TextField(
+                              controller: _searchController,
+                              onChanged: (val) {
+                                setState(() =>
+                                    _searchQuery = val.trim().toLowerCase());
+                              },
+                              style:
+                                  tt.bodyLarge?.copyWith(color: cs.onSurface),
+                              decoration: InputDecoration(
+                                hintText: 'Actividad, profesor o lugar',
+                                prefixIcon: Icon(
+                                  Icons.search_rounded,
                                   color: cs.onSurfaceVariant,
                                 ),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() => _searchQuery = '');
-                                },
-                              )
-                            : null,
-                        border: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(ClTokens.radiusFull),
-                          borderSide: BorderSide(color: cs.outlineVariant),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(ClTokens.radiusFull),
-                          borderSide: BorderSide(color: cs.outlineVariant),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(ClTokens.radiusFull),
-                          borderSide: BorderSide(color: cs.primary, width: 2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: ClTokens.space3),
-                    // Píldoras rápidas del riel superior tal como en 3.1 Catálogo:
-                    // Todas · Hoy · Filtros (con contador) · Hermes · Glaciar · Favoritas
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          ClFilterChip(
-                            label: 'Todas',
-                            selected: !_hasAnyFilter,
-                            onTap: _resetFilters,
-                          ),
-                          const SizedBox(width: ClTokens.space3),
-                          ClFilterChip(
-                            label: 'Hoy',
-                            selected: _onlyToday,
-                            onTap: () =>
-                                setState(() => _onlyToday = !_onlyToday),
-                          ),
-                          const SizedBox(width: ClTokens.space3),
-                          ClFilterChip(
-                            label: _sheetFilterCount > 0
-                                ? 'Filtros · $_sheetFilterCount'
-                                : 'Filtros',
-                            icon: Icons.tune_rounded,
-                            selected: _sheetFilterCount > 0,
-                            onTap: () => asyncActivities.whenData(
-                              (acts) => _showFilterBottomSheet(
-                                context,
-                                acts,
-                                profile,
-                                favoriteIds,
+                                suffixIcon: _searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _searchQuery = '');
+                                        },
+                                      )
+                                    : null,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                      ClTokens.radiusFull),
+                                  borderSide:
+                                      BorderSide(color: cs.outlineVariant),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                      ClTokens.radiusFull),
+                                  borderSide:
+                                      BorderSide(color: cs.outlineVariant),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                      ClTokens.radiusFull),
+                                  borderSide:
+                                      BorderSide(color: cs.primary, width: 2),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: ClTokens.space3),
-                          ClFilterChip(
-                            label: 'Hermes',
-                            selected: _selectedClub == 'Hermes',
-                            onTap: () => setState(() => _selectedClub =
-                                _selectedClub == 'Hermes' ? null : 'Hermes'),
-                          ),
-                          const SizedBox(width: ClTokens.space3),
-                          ClFilterChip(
-                            label: 'Glaciar',
-                            selected: _selectedClub == 'Glaciar',
-                            onTap: () => setState(() => _selectedClub =
-                                _selectedClub == 'Glaciar' ? null : 'Glaciar'),
-                          ),
-                          if (favoriteIds.isNotEmpty || _onlyFavorites) ...[
-                            const SizedBox(width: ClTokens.space3),
-                            ClFilterChip(
-                              label: 'Favoritas',
-                              icon: _onlyFavorites
-                                  ? Icons.favorite_rounded
-                                  : Icons.favorite_border_rounded,
-                              selected: _onlyFavorites,
-                              onTap: () => setState(
-                                  () => _onlyFavorites = !_onlyFavorites),
+                            const SizedBox(height: ClTokens.space3),
+                            // Píldoras rápidas del riel superior tal como en 3.1 Catálogo
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  ClFilterChip(
+                                    label: 'Todas',
+                                    selected: !_hasAnyFilter,
+                                    onTap: _resetFilters,
+                                  ),
+                                  const SizedBox(width: ClTokens.space3),
+                                  ClFilterChip(
+                                    label: 'Hoy',
+                                    selected: _onlyToday,
+                                    onTap: () => setState(
+                                        () => _onlyToday = !_onlyToday),
+                                  ),
+                                  const SizedBox(width: ClTokens.space3),
+                                  ClFilterChip(
+                                    label: _sheetFilterCount > 0
+                                        ? 'Filtros · $_sheetFilterCount'
+                                        : 'Filtros',
+                                    icon: Icons.tune_rounded,
+                                    selected: _sheetFilterCount > 0,
+                                    onTap: () => asyncActivities.whenData(
+                                      (acts) => _showFilterBottomSheet(
+                                        context,
+                                        acts,
+                                        profile,
+                                        favoriteIds,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: ClTokens.space3),
+                                  ClFilterChip(
+                                    label: 'Hermes',
+                                    selected: _selectedClub == 'Hermes',
+                                    onTap: () => setState(() => _selectedClub =
+                                        _selectedClub == 'Hermes'
+                                            ? null
+                                            : 'Hermes'),
+                                  ),
+                                  const SizedBox(width: ClTokens.space3),
+                                  ClFilterChip(
+                                    label: 'Glaciar',
+                                    selected: _selectedClub == 'Glaciar',
+                                    onTap: () => setState(() => _selectedClub =
+                                        _selectedClub == 'Glaciar'
+                                            ? null
+                                            : 'Glaciar'),
+                                  ),
+                                  if (favoriteIds.isNotEmpty ||
+                                      _onlyFavorites) ...[
+                                    const SizedBox(width: ClTokens.space3),
+                                    ClFilterChip(
+                                      label: 'Favoritas',
+                                      icon: _onlyFavorites
+                                          ? Icons.favorite_rounded
+                                          : Icons.favorite_border_rounded,
+                                      selected: _onlyFavorites,
+                                      onTap: () => setState(() =>
+                                          _onlyFavorites = !_onlyFavorites),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ],
+                          const SizedBox(height: ClTokens.space4),
                         ],
                       ),
                     ),
                   ],
-                  const SizedBox(height: ClTokens.space4),
-                  asyncActivities.when(
-                    loading: () => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const ClSkeletonBox(width: 140, height: 14, radius: 6),
-                        const SizedBox(height: ClTokens.space4),
-                        Row(
-                          children: [
-                            Expanded(child: _buildActivityTileSkeleton()),
-                            const SizedBox(width: ClTokens.gutter),
-                            Expanded(child: _buildActivityTileSkeleton()),
-                          ],
-                        ),
-                        const SizedBox(height: ClTokens.gutter),
-                        Row(
-                          children: [
-                            Expanded(child: _buildActivityTileSkeleton()),
-                            const SizedBox(width: ClTokens.gutter),
-                            Expanded(child: _buildActivityTileSkeleton()),
-                          ],
-                        ),
-                      ],
+                ),
+              ),
+              ...asyncActivities.when<List<Widget>>(
+                loading: () => [
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ClTokens.marginCompact,
                     ),
-                    error: (err, _) => ClBanner(
-                      title: 'No pudimos cargar las actividades',
-                      message: 'Revisa tu conexión e intenta de nuevo.',
-                      variant: ClBannerVariant.error,
-                      actionLabel: 'Intentar de nuevo',
-                      onAction: () => ref.invalidate(activitiesProvider),
-                    ),
-                    data: (activities) {
-                      final filtered = _applyFilters(
-                        activities,
-                        weekdays: _selectedWeekdays,
-                        timeSlot: _selectedTimeSlot,
-                        audience: _selectedAudience,
-                        club: _selectedClub,
-                        onlyToday: _onlyToday,
-                        onlyFavorites: _onlyFavorites,
-                        favoriteIds: favoriteIds,
-                        query: _searchQuery,
-                        profile: profile,
-                      );
-
-                      if (filtered.isEmpty) {
-                        return ClCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const ClSkeletonBox(
+                              width: 140, height: 14, radius: 6),
+                          const SizedBox(height: ClTokens.space4),
+                          Row(
                             children: [
-                              Text(
-                                'Sin resultados con estos filtros',
-                                style: tt.titleSmall
-                                    ?.copyWith(color: cs.onSurface),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Limpia los filtros o busca con otro nombre.',
-                                style: tt.bodyMedium?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: ClTokens.space4),
-                              SizedBox(
-                                height: ClTokens.buttonHeightCompact,
-                                child: OutlinedButton(
-                                  onPressed: _resetFilters,
-                                  child:
-                                      const Text('Ver todas las actividades'),
-                                ),
-                              ),
+                              Expanded(child: _buildActivityTileSkeleton()),
+                              const SizedBox(width: ClTokens.gutter),
+                              Expanded(child: _buildActivityTileSkeleton()),
                             ],
                           ),
-                        );
-                      }
+                          const SizedBox(height: ClTokens.gutter),
+                          Row(
+                            children: [
+                              Expanded(child: _buildActivityTileSkeleton()),
+                              const SizedBox(width: ClTokens.gutter),
+                              Expanded(child: _buildActivityTileSkeleton()),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                error: (err, _) => [
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ClTokens.marginCompact,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: ClBanner(
+                        title: 'No pudimos cargar las actividades',
+                        message: 'Revisa tu conexión e intenta de nuevo.',
+                        variant: ClBannerVariant.error,
+                        actionLabel: 'Intentar de nuevo',
+                        onAction: () => ref.invalidate(activitiesProvider),
+                      ),
+                    ),
+                  ),
+                ],
+                data: (_) {
+                  final filtered = filteredList ?? const <ActivityModel>[];
+                  if (filtered.isEmpty) {
+                    return [
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: ClTokens.marginCompact,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: ClCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Sin resultados con estos filtros',
+                                  style: tt.titleSmall
+                                      ?.copyWith(color: cs.onSurface),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Limpia los filtros o busca con otro nombre.',
+                                  style: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: ClTokens.space4),
+                                SizedBox(
+                                  height: ClTokens.buttonHeightCompact,
+                                  child: OutlinedButton(
+                                    onPressed: _resetFilters,
+                                    child: const Text(
+                                        'Ver todas las actividades'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ];
+                  }
 
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
+                  return [
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ClTokens.marginCompact,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: ClTokens.space4),
+                          child: Text(
                             _buildSummaryMeta(filtered.length),
                             style: tt.bodySmall?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
                           ),
-                          const SizedBox(height: ClTokens.space4),
-                          LayoutBuilder(
-                            builder: (context, constraints) {
-                              final cols = constraints.maxWidth >= 700 ? 3 : 2;
-                              final itemWidth = (constraints.maxWidth -
-                                      (ClTokens.gutter * (cols - 1))) /
-                                  cols;
-                              // Proporción vertical alargada como en 3.1 Catálogo (~0.71 aspect ratio -> ~236 px en móvil)
-                              final tileHeight =
-                                  (itemWidth * 1.38).clamp(228.0, 264.0);
+                        ),
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ClTokens.marginCompact,
+                      ),
+                      sliver: SliverGrid(
+                        gridDelegate:
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisSpacing: ClTokens.gutter,
+                          crossAxisSpacing: ClTokens.gutter,
+                          mainAxisExtent: tileHeight,
+                        ),
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            final activity = filtered[index];
+                            final int? spots = activity.grupos.isEmpty
+                                ? null
+                                : activity.grupos.any((g) => !g.tieneCupo)
+                                    ? null
+                                    : activity.grupos.fold<int>(
+                                        0,
+                                        (int s, g) =>
+                                            s + (g.cupoDisponible ?? 0),
+                                      );
+                            final bool isFull = spots == 0;
 
-                              return Wrap(
-                                spacing: ClTokens.gutter,
-                                runSpacing: ClTokens.gutter,
-                                children: filtered.map((activity) {
-                                  final int? spots = activity.grupos.isEmpty
-                                      ? null
-                                      : activity.grupos.any((g) => !g.tieneCupo)
-                                          ? null
-                                          : activity.grupos.fold<int>(
-                                              0,
-                                              (int s, g) =>
-                                                  s + (g.cupoDisponible ?? 0),
-                                            );
-                                  final bool isFull = spots == 0;
+                            late ClStatusBadge badge;
+                            if (widget.isSubscribed) {
+                              badge = const ClStatusBadge(
+                                label: 'Inscrita',
+                                variant: ClBadgeVariant.success,
+                              );
+                            } else if (isFull) {
+                              badge = const ClStatusBadge(
+                                label: 'Sin lugares',
+                                variant: ClBadgeVariant.error,
+                              );
+                            } else if (spots != null && spots <= 4) {
+                              badge = ClStatusBadge(
+                                label: spots == 1
+                                    ? 'Queda 1 lugar'
+                                    : 'Quedan $spots lugares',
+                                variant: ClBadgeVariant.warning,
+                              );
+                            } else {
+                              badge = const ClStatusBadge(
+                                label: 'Con lugares',
+                                variant: ClBadgeVariant.success,
+                              );
+                            }
 
-                                  late ClStatusBadge badge;
-                                  if (widget.isSubscribed) {
-                                    badge = const ClStatusBadge(
-                                      label: 'Inscrita',
-                                      variant: ClBadgeVariant.success,
-                                    );
-                                  } else if (isFull) {
-                                    badge = const ClStatusBadge(
-                                      label: 'Sin lugares',
-                                      variant: ClBadgeVariant.error,
-                                    );
-                                  } else if (spots != null && spots <= 4) {
-                                    badge = ClStatusBadge(
-                                      label: spots == 1
-                                          ? 'Queda 1 lugar'
-                                          : 'Quedan $spots lugares',
-                                      variant: ClBadgeVariant.warning,
-                                    );
-                                  } else {
-                                    badge = const ClStatusBadge(
-                                      label: 'Con lugares',
-                                      variant: ClBadgeVariant.success,
-                                    );
-                                  }
+                            final cleanTitle = ClFormatters.activityName(
+                              activity.nombre,
+                            );
+                            final categoryPill = _shortCategoryPill(activity);
+                            final tileSubtitle = _buildTileSubtitle(activity);
+                            final resolvedBanner = ApiEndpoints.resolveMediaUrl(
+                              activity.bannerUrl,
+                            );
+                            final isFav = favoriteIds.contains(activity.id);
 
-                                  final cleanTitle = ClFormatters.activityName(
-                                    activity.nombre,
-                                  );
-                                  final categoryPill =
-                                      _shortCategoryPill(activity);
-                                  final tileSubtitle =
-                                      _buildTileSubtitle(activity);
-                                  final resolvedBanner =
-                                      ApiEndpoints.resolveMediaUrl(
-                                    activity.bannerUrl,
-                                  );
-                                  final isFav =
-                                      favoriteIds.contains(activity.id);
-
-                                  return SizedBox(
-                                    width: itemWidth,
-                                    child: ClPhotoTile(
-                                      height: tileHeight,
-                                      title: cleanTitle,
-                                      subtitle: tileSubtitle,
-                                      categoryPill: categoryPill,
-                                      bottomBadge: badge,
-                                      isFavorite: isFav,
-                                      onFavoriteTap: () => ref
-                                          .read(favoriteActivityIdsProvider
-                                              .notifier)
-                                          .toggle(activity.id),
-                                      image: resolvedBanner != null
-                                          ? NetworkImage(resolvedBanner)
-                                          : null,
-                                      onTap: () {
-                                        if (!widget.isSubscribed &&
-                                            hasEnrollPermission) {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  ActivitySubscriptionView(
-                                                activity: activity,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
+                            return ClPhotoTile(
+                              key: ValueKey('act_tile_${activity.id}'),
+                              height: tileHeight,
+                              title: cleanTitle,
+                              subtitle: tileSubtitle,
+                              categoryPill: categoryPill,
+                              bottomBadge: badge,
+                              isFavorite: isFav,
+                              onFavoriteTap: () => ref
+                                  .read(favoriteActivityIdsProvider.notifier)
+                                  .toggle(activity.id),
+                              image: clCachedImageProvider(
+                                resolvedBanner,
+                                cacheWidth: targetCacheWidth,
+                              ),
+                              onTap: () {
+                                if (!widget.isSubscribed &&
+                                    hasEnrollPermission) {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ActivitySubscriptionView(
+                                        activity: activity,
+                                      ),
                                     ),
                                   );
-                                }).toList(),
-                              );
-                            },
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                  const SizedBox(height: ClTokens.bottomBarClearance),
-                ],
+                                }
+                              },
+                            );
+                          },
+                          childCount: filtered.length,
+                        ),
+                      ),
+                    ),
+                  ];
+                },
               ),
-            ),
-          ],
-        ),
+              const SliverToBoxAdapter(
+                child: SizedBox(height: ClTokens.bottomBarClearance),
+              ),
+            ],
+          );
+        },
       ),
     );
 
