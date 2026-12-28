@@ -20,7 +20,7 @@ void main() async {
 
   if (!kIsWeb) {
     try {
-      OneSignal.Debug.setLogLevel(OSLogLevel.verbose);
+      OneSignal.Debug.setLogLevel(kDebugMode ? OSLogLevel.verbose : OSLogLevel.none);
       OneSignal.initialize("36b742e0-4aeb-47b7-abf9-7ba1af280f7b");
       OneSignal.Notifications.requestPermission(true);
     } catch (e) {

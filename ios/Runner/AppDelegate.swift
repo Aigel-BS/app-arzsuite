@@ -115,10 +115,10 @@ final class KarloPayIosBridge {
   private func dispatch(method: String, args: [String: Any]) async throws -> Any? {
     switch method {
     case "initialize":
-      let env = (args["environment"] as? String)?.lowercased() ?? "sandbox"
-      baseUrl = (env == "production")
-        ? "https://backend-production.karlopay.com/"
-        : "https://backend-staging.karlopay.com/"
+      let env = (args["environment"] as? String)?.lowercased() ?? "production"
+      baseUrl = (env == "sandbox")
+        ? "https://backend-staging.karlopay.com/"
+        : "https://backend-production.karlopay.com/"
       isInitialized = true
       return ["initialized": true, "environment": env]
 

@@ -43,11 +43,11 @@ class MainActivity : FlutterFragmentActivity() {
             try {
                 when (call.method) {
                     "initialize" -> {
-                        val envStr = (args["environment"] as? String)?.lowercase() ?: "sandbox"
-                        val env = if (envStr == "production") {
-                            KarloPayEnvironment.PRODUCTION
-                        } else {
+                        val envStr = (args["environment"] as? String)?.lowercase() ?: "production"
+                        val env = if (envStr == "sandbox") {
                             KarloPayEnvironment.SANDBOX
+                        } else {
+                            KarloPayEnvironment.PRODUCTION
                         }
                         KarloPaySdk.initialize(
                             KarloPaySdkConfig(
