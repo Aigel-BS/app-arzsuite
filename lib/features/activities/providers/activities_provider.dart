@@ -131,10 +131,12 @@ class ActivitiesNotifier extends StateNotifier<AsyncValue<List<ActivityModel>>> 
     List<Map<String, dynamic>>? inscritos,
     String? fechaSesion,
     int? planId,
+    int? numClases,
     int? vigenciaDias,
     double? montoTotal,
     String? resumenPaquete,
     String? paymentMode,
+    bool refreshCatalog = true,
   }) async {
     try {
       final response = await _apiClient.dio.post('arzsuite/actividades/inscribir', data: {
@@ -146,6 +148,7 @@ class ActivitiesNotifier extends StateNotifier<AsyncValue<List<ActivityModel>>> 
         if (inscritos != null && inscritos.isNotEmpty) 'inscritos': inscritos,
         if (fechaSesion != null) 'fecha_sesion': fechaSesion,
         if (planId != null) 'plan_id': planId,
+        if (numClases != null) 'num_clases': numClases,
         if (vigenciaDias != null) 'vigencia_dias': vigenciaDias,
         if (montoTotal != null) 'monto_total': montoTotal,
         if (resumenPaquete != null) 'resumen_paquete': resumenPaquete,
@@ -156,13 +159,66 @@ class ActivitiesNotifier extends StateNotifier<AsyncValue<List<ActivityModel>>> 
       if (data['success'] != true) {
         throw Exception(data['message'] ?? 'Error desconocido al inscribir');
       }
-      await fetchActivities();
+      if (refreshCatalog) {
+        await fetchActivities();
+      }
       if (data['data'] is Map) {
         return Map<String, dynamic>.from(data['data'] as Map);
       }
       return null;
     } catch (e) {
       throw Exception(_extractDioErrorMessage(e, 'Error desconocido al inscribir'));
+    }
+  }
+
+  /// Pre-inicializa en segundo plano la Orden de Venta en NetSuite y el `orderId` en KarloPay
+  /// mientras el socio ingresa su OTP / CVV en el paso 4, evitando esa espera al pulsar "Pagar".
+  Future<Map<String, dynamic>?> warmUpCheckoutSession(String checkoutToken) async {
+    try {
+      final response = await _apiClient.dio.get('checkout/session/$checkoutToken');
+      var data = response.data;
+      if (data is String) data = jsonDecode(data);
+      if (data is Map && data['success'] == true && data['data'] is Map) {
+        return Map<String, dynamic>.from(data['data'] as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> reagendarSesion({
+    required int inscripcionId,
+    required int equipoId,
+    required int horarioId,
+    required String fechaSesion,
+    String? lugar,
+  }) async {
+    try {
+      final response = await _apiClient.dio.post(
+        'arzsuite/actividades/reagendar-sesion',
+        data: {
+          'inscripcion_id': inscripcionId,
+          'equipo_id': equipoId,
+          'horario_id': horarioId,
+          'fecha_sesion': fechaSesion,
+          if (lugar != null && lugar.trim().isNotEmpty) 'lugar': lugar.trim(),
+        },
+      );
+      var data = response.data;
+      if (data is String) data = jsonDecode(data);
+      if (data['success'] != true) {
+        throw Exception(
+          data['message'] ?? 'No se pudo cambiar el horario de tu clase',
+        );
+      }
+      await fetchActivities();
+      if (data['data'] is Map) {
+        return Map<String, dynamic>.from(data['data'] as Map);
+      }
+      return {};
+    } catch (e) {
+      throw Exception(
+        _extractDioErrorMessage(e, 'No se pudo cambiar el horario de tu clase'),
+      );
     }
   }
 

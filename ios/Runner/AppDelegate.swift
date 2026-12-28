@@ -48,7 +48,7 @@ final class KarloPayIosBridge {
 
   private let channelName = "mx.org.centrolibanes.arzsuite/karlopay_sdk"
   private var isInitialized = false
-  private var baseUrl = "https://backend-staging.karlopay.com/"
+  private var baseUrl = "https://backend-production.karlopay.com/"
   private var encryptChd = true
 
   // In-memory state (matching KarloPaySdk.kt PCI rules: never persisted to disk, cleared after charge)

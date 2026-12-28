@@ -3,9 +3,9 @@
 
 class ApiEndpoints {
   // URLs Globales (Depende del ambiente de la app ej. Dev, Pruebas, Prod)
-  // static const String baseUrlCakePHP = "https://arzsuite.centrolibanes.org.mx/api/"; // URL Producción
-  static const String baseUrlCakePHP = "https://pruebas-arzsuite.centrolibanes.org.mx/api/"; // URL Pruebas
-  // static const String baseUrlCakePHP = "http://ecosistema-centro.ddev.site/api/"; // URL Local
+  static const String baseUrlCakePHP = "https://arzsuite.centrolibanes.org.mx/api/"; // URL Producción
+  // static const String baseUrlCakePHP = "https://pruebas-arzsuite.centrolibanes.org.mx/api/"; // URL Pruebas
+  // static const String baseUrlCakePHP = "https://ecosistema-centro.ddev.site/api/"; // URL Local
 
   /// Resuelve una ruta relativa de archivo estático (ej. `/uploads/actividades/...`)
   /// contra el origen configurado en [baseUrlCakePHP].
@@ -72,6 +72,26 @@ class ApiEndpoints {
   // ---------------------------------------------------------------------------
   static const String latestTerms = "/api/v1/terms/latest";
   static const String acceptTerms = "/api/v1/terms/accept";
+
+  // ---------------------------------------------------------------------------
+  // NOTIFICACIONES DE SOCIOS (ESTATUS: RECIBIDO | LEIDO)
+  // ---------------------------------------------------------------------------
+  static const String socioNotifications = "arzsuite/notifications";
+  static const String socioNotificationMarkReceived =
+      "arzsuite/notifications/{id}/received";
+  static const String socioNotificationMarkRead =
+      "arzsuite/notifications/{id}/read";
+  static const String socioNotificationsMarkAllRead =
+      "arzsuite/notifications/read-all";
+
+  // ---------------------------------------------------------------------------
+  // CLÍNICAS DEPORTIVAS (MÓDULO AISLADO SINCRONIZADO CON BACKOFFICE)
+  // ---------------------------------------------------------------------------
+  static const String clinicsList = "arzsuite/clinicas";
+  static const String clinicDetail = "arzsuite/clinicas/{id}";
+  static const String clinicValidateCoupon = "arzsuite/clinicas/validar-cupon";
+  static const String clinicEnroll = "arzsuite/clinicas/inscribir";
+  static const String clinicFamilyAgenda = "arzsuite/clinicas/agenda-familiar";
   
   // ---------------------------------------------------------------------------
   // API WHATSAPP (YUPIO DELIVERY SERVICE)

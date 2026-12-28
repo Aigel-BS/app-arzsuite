@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
@@ -883,10 +884,13 @@ Future<bool?> showClConfirmBottomSheet({
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    isDismissible: true,
+    enableDrag: true,
     builder: (ctx) {
       final cs = Theme.of(ctx).colorScheme;
       final tt = Theme.of(ctx).textTheme;
-      return Container(
+      return ClSwipeDownDismissible(
+        child: Container(
         padding: const EdgeInsets.fromLTRB(
           ClTokens.space7,
           ClTokens.space4,
@@ -947,6 +951,7 @@ Future<bool?> showClConfirmBottomSheet({
             ],
           ),
         ),
+      ),
       );
     },
   );
@@ -1049,7 +1054,10 @@ class ClFilterChip extends StatelessWidget {
       selected: selected,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: ClTokens.minTouchTarget),
-        child: Center(
+        child: Align(
+          widthFactor: 1.0,
+          heightFactor: 1.0,
+          alignment: Alignment.center,
           child: Material(
             color: selected ? cs.primary : cs.surfaceContainerLow,
             shape: StadiumBorder(
@@ -1092,11 +1100,14 @@ class ClFilterChip extends StatelessWidget {
 }
 
 /// Selector de días de 64 px de alto, radio 16, cifras tabulares (`comp.dayPicker`).
-class ClDayPicker extends StatelessWidget {
+/// Incluye auto-scroll animado horizontal y sincronización 1:1 en tiempo real (`pageProgress`)
+/// con el carrusel de páginas tipo Instagram (`ClExpandableDayPageView`).
+class ClDayPicker extends StatefulWidget {
   final List<DateTime> days;
   final DateTime selectedDay;
   final Set<String> daysWithClasses; // Formato 'yyyy-MM-dd'
   final ValueChanged<DateTime> onDaySelected;
+  final ValueListenable<double>? pageProgress;
 
   const ClDayPicker({
     super.key,
@@ -1104,7 +1115,15 @@ class ClDayPicker extends StatelessWidget {
     required this.selectedDay,
     this.daysWithClasses = const {},
     required this.onDaySelected,
+    this.pageProgress,
   });
+
+  @override
+  State<ClDayPicker> createState() => _ClDayPickerState();
+}
+
+class _ClDayPickerState extends State<ClDayPicker> {
+  final ScrollController _scrollController = ScrollController();
 
   static const List<String> _shortWeekdays = [
     'Lun',
@@ -1116,6 +1135,9 @@ class ClDayPicker extends StatelessWidget {
     'Dom',
   ];
 
+  static const double _itemWidth = 56.0;
+  static const double _itemGap = ClTokens.space3;
+
   String _key(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
@@ -1123,7 +1145,55 @@ class ClDayPicker extends StatelessWidget {
       a.year == b.year && a.month == b.month && a.day == b.day;
 
   @override
-  Widget build(BuildContext context) {
+  void didUpdateWidget(covariant ClDayPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameDay(oldWidget.selectedDay, widget.selectedDay)) {
+      _scrollToSelectedDay();
+    }
+  }
+
+  void _scrollToSelectedDay() {
+    if (!_scrollController.hasClients) return;
+    final idx =
+        widget.days.indexWhere((d) => _sameDay(d, widget.selectedDay));
+    if (idx < 0) return;
+
+    final pos = _scrollController.position;
+    final viewport = pos.viewportDimension;
+    final maxScroll = pos.maxScrollExtent;
+    final current = pos.pixels;
+
+    const step = _itemWidth + _itemGap;
+    final itemLeft = idx * step;
+    final itemRight = itemLeft + _itemWidth;
+    const comfortPadding = 40.0;
+    double targetOffset = current;
+
+    if (itemLeft - comfortPadding < current) {
+      targetOffset = itemLeft - comfortPadding;
+    } else if (itemRight + comfortPadding > current + viewport) {
+      targetOffset = itemRight + comfortPadding - viewport;
+    } else {
+      return;
+    }
+
+    targetOffset = targetOffset.clamp(0.0, maxScroll);
+    if ((targetOffset - current).abs() < 2.0) return;
+
+    _scrollController.animateTo(
+      targetOffset,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildPillList(BuildContext context, double? livePage) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1131,26 +1201,51 @@ class ClDayPicker extends StatelessWidget {
     return SizedBox(
       height: 64,
       child: ListView.separated(
+        controller: _scrollController,
         scrollDirection: Axis.horizontal,
-        itemCount: days.length,
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        itemCount: widget.days.length,
         separatorBuilder: (_, __) => const SizedBox(width: ClTokens.space3),
         itemBuilder: (context, i) {
-          final day = days[i];
-          final isSelected = _sameDay(day, selectedDay);
-          final hasClass = daysWithClasses.contains(_key(day));
+          final day = widget.days[i];
+          // Si hay progreso continuo del PageView, interpolar 1:1 en tiempo real como Instagram
+          final double selectionFactor = livePage != null
+              ? (1.0 - (livePage - i).abs()).clamp(0.0, 1.0)
+              : (_sameDay(day, widget.selectedDay) ? 1.0 : 0.0);
+          final hasClass = widget.daysWithClasses.contains(_key(day));
           final weekdayLabel = _shortWeekdays[(day.weekday - 1).clamp(0, 6)];
 
+          final bgColor = Color.lerp(
+            cs.surfaceContainerLow,
+            cs.primary,
+            selectionFactor,
+          )!;
+          final weekdayColor = Color.lerp(
+            cs.onSurfaceVariant,
+            cs.onPrimary.withValues(alpha: 0.88),
+            selectionFactor,
+          )!;
+          final numberColor = Color.lerp(
+            cs.onSurface,
+            cs.onPrimary,
+            selectionFactor,
+          )!;
+          final dotColor = hasClass
+              ? Color.lerp(cs.primary, cs.onPrimary, selectionFactor)!
+              : Colors.transparent;
+
           return GestureDetector(
-            onTap: () => onDaySelected(day),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
+            onTap: () => widget.onDaySelected(day),
+            child: Container(
               width: 56,
               height: 64,
               decoration: BoxDecoration(
-                color: isSelected ? cs.primary : cs.surfaceContainerLow,
+                color: bgColor,
                 borderRadius: BorderRadius.circular(ClTokens.radiusLarge),
                 boxShadow: ClTokens.elevationLevel1(isDark),
-                border: !isSelected && isDark
+                border: selectionFactor < 0.25 && isDark
                     ? Border.all(color: Colors.white.withValues(alpha: 0.07))
                     : null,
               ),
@@ -1159,15 +1254,13 @@ class ClDayPicker extends StatelessWidget {
                 children: [
                   Text(
                     weekdayLabel,
-                    style: tt.labelSmall?.copyWith(
-                      color: isSelected ? cs.onPrimary.withValues(alpha: 0.85) : cs.onSurfaceVariant,
-                    ),
+                    style: tt.labelSmall?.copyWith(color: weekdayColor),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${day.day}',
                     style: context.clType.dataMedium.copyWith(
-                      color: isSelected ? cs.onPrimary : cs.onSurface,
+                      color: numberColor,
                       fontSize: 18,
                       height: 1.1,
                     ),
@@ -1177,9 +1270,7 @@ class ClDayPicker extends StatelessWidget {
                     width: 5,
                     height: 5,
                     decoration: BoxDecoration(
-                      color: hasClass
-                          ? (isSelected ? cs.onPrimary : cs.primary)
-                          : Colors.transparent,
+                      color: dotColor,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -1189,6 +1280,18 @@ class ClDayPicker extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = widget.pageProgress;
+    if (progress == null) {
+      return _buildPillList(context, null);
+    }
+    return ValueListenableBuilder<double>(
+      valueListenable: progress,
+      builder: (context, pageVal, _) => _buildPillList(context, pageVal),
     );
   }
 }
@@ -1398,12 +1501,15 @@ void showClCarnetSheet({
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    isDismissible: true,
+    enableDrag: true,
     builder: (ctx) {
       final cs = Theme.of(ctx).colorScheme;
       final cl = ctx.clColors;
       final tt = Theme.of(ctx).textTheme;
 
-      return Container(
+      return ClSwipeDownDismissible(
+        child: Container(
         padding: const EdgeInsets.fromLTRB(
           ClTokens.space7,
           ClTokens.space4,
@@ -1476,7 +1582,566 @@ void showClCarnetSheet({
             ],
           ),
         ),
+      ),
       );
     },
   );
+}
+
+/// Contenedor envolvente para `ModalBottomSheet` con scroll interno que garantiza
+/// que deslizar hacia abajo (tanto desde el encabezado como al llegar al tope del
+/// contenido desplazable) arrastre y cierre el bottom sheet con fluidez.
+class ClSwipeDownDismissible extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onDismiss;
+
+  const ClSwipeDownDismissible({
+    super.key,
+    required this.child,
+    this.onDismiss,
+  });
+
+  @override
+  State<ClSwipeDownDismissible> createState() => _ClSwipeDownDismissibleState();
+}
+
+class _ClSwipeDownDismissibleState extends State<ClSwipeDownDismissible> {
+  double _dragOffset = 0.0;
+  double? _pointerStartY;
+  bool _atTopOfScroll = true;
+  bool _isDraggingSheet = false;
+
+  void _dismiss() {
+    if (widget.onDismiss != null) {
+      widget.onDismiss!();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.axis == Axis.vertical) {
+          _atTopOfScroll = notification.metrics.pixels <= 0.5;
+        }
+        return false;
+      },
+      child: Listener(
+        onPointerDown: (e) {
+          _pointerStartY = e.position.dy;
+          _isDraggingSheet = false;
+        },
+        onPointerMove: (e) {
+          final startY = _pointerStartY;
+          if (startY == null) return;
+          final dy = e.position.dy - startY;
+          if (dy > 6 && (_atTopOfScroll || _isDraggingSheet)) {
+            _isDraggingSheet = true;
+            setState(() {
+              _dragOffset = dy.clamp(0.0, 420.0);
+            });
+          } else if (_isDraggingSheet && dy <= 0) {
+            setState(() {
+              _dragOffset = 0.0;
+            });
+          }
+        },
+        onPointerUp: (_) {
+          if (_isDraggingSheet) {
+            if (_dragOffset > 68) {
+              _dismiss();
+              return;
+            }
+            setState(() {
+              _dragOffset = 0.0;
+              _isDraggingSheet = false;
+            });
+          }
+          _pointerStartY = null;
+        },
+        onPointerCancel: (_) {
+          if (_dragOffset != 0) {
+            setState(() {
+              _dragOffset = 0.0;
+              _isDraggingSheet = false;
+            });
+          }
+          _pointerStartY = null;
+        },
+        child: AnimatedContainer(
+          duration: _isDraggingSheet
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, _dragOffset, 0),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Física de paginación tipo carrusel de Instagram:
+/// - Seguimiento 1:1 exacto al dedo, sin desfase ni rebote gomoso intermedio.
+/// - Resorte crítico rápido y seco (`SpringDescription.withDampingRatio(ratio: 1.0, stiffness: 520)`)
+///   para encajar la página de inmediato al soltar el dedo (~180 ms).
+/// - `ClampingScrollPhysics` en los extremos para evitar arrastres desfasados fuera de rango.
+class _ClInstagramCarouselScrollPhysics extends PageScrollPhysics {
+  const _ClInstagramCarouselScrollPhysics({super.parent});
+
+  @override
+  _ClInstagramCarouselScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _ClInstagramCarouselScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+        mass: 0.8,
+        stiffness: 520.0,
+        ratio: 1.0,
+      );
+
+  @override
+  double get minFlingVelocity => 140.0;
+
+  @override
+  double get minFlingDistance => 12.0;
+}
+
+/// Carrusel de días estilo Instagram (sincronizado 1:1 entre la tira de días y los horarios):
+/// - Cero `setState` durante el arrastre: `ClDayPicker` interpola el indicador del día activo
+///   cuadro a cuadro al mismo ritmo del dedo.
+/// - Cuando `minViewportHeight` es mayor a 0 (o usando la altura máxima registrada), mantiene
+///   una altura de página estable al deslizar entre un día con 5 horarios y uno con 2 horarios,
+///   eliminando cualquier salto vertical o encogimiento brusco de la pantalla.
+class ClExpandableDayPageView extends StatefulWidget {
+  final List<DateTime> days;
+  final DateTime selectedDay;
+  final ValueChanged<DateTime> onDayChanged;
+  final Widget Function(BuildContext context, DateTime day, int index)
+      dayBuilder;
+  final double initialEstimatedHeight;
+  final double minViewportHeight;
+  final bool stabilizeHeightAcrossPages;
+  final ValueNotifier<double>? pageProgressNotifier;
+
+  const ClExpandableDayPageView({
+    super.key,
+    required this.days,
+    required this.selectedDay,
+    required this.onDayChanged,
+    required this.dayBuilder,
+    this.initialEstimatedHeight = 260.0,
+    this.minViewportHeight = 0.0,
+    this.stabilizeHeightAcrossPages = true,
+    this.pageProgressNotifier,
+  });
+
+  @override
+  State<ClExpandableDayPageView> createState() =>
+      _ClExpandableDayPageViewState();
+}
+
+class _ClExpandableDayPageViewState extends State<ClExpandableDayPageView> {
+  late final PageController _pageController;
+  late final ValueNotifier<double> _internalPageNotifier;
+  final ValueNotifier<int> _heightRevision = ValueNotifier<int>(0);
+  final Map<int, double> _pageHeights = {};
+  bool _isProgrammaticJump = false;
+
+  ValueNotifier<double> get _activePageNotifier =>
+      widget.pageProgressNotifier ?? _internalPageNotifier;
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  int _selectedIndex() {
+    final idx =
+        widget.days.indexWhere((d) => _sameDay(d, widget.selectedDay));
+    return idx >= 0 ? idx : 0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = _selectedIndex();
+    _internalPageNotifier = ValueNotifier<double>(initial.toDouble());
+    if (widget.pageProgressNotifier != null) {
+      widget.pageProgressNotifier!.value = initial.toDouble();
+    }
+    _pageController = PageController(initialPage: initial)
+      ..addListener(_handlePageScroll);
+  }
+
+  void _handlePageScroll() {
+    if (!_pageController.hasClients) return;
+    final page = _pageController.page;
+    if (page == null) return;
+    _activePageNotifier.value = page;
+  }
+
+  @override
+  void didUpdateWidget(covariant ClExpandableDayPageView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.days.length != oldWidget.days.length) {
+      _pageHeights.removeWhere((k, _) => k >= widget.days.length);
+    }
+    if (!_sameDay(oldWidget.selectedDay, widget.selectedDay) &&
+        _pageController.hasClients) {
+      final targetIdx = _selectedIndex();
+      final livePage = _pageController.page ?? _activePageNotifier.value;
+      // Si el PageView ya está en esa página (o aterrizando en ella tras un swipe), NO interrumpir su física
+      if ((livePage - targetIdx).abs() > 0.05 && !_isProgrammaticJump) {
+        _isProgrammaticJump = true;
+        final currentPage = livePage.round();
+        final distance = (targetIdx - currentPage).abs();
+        if (distance > 2) {
+          final neighbor =
+              targetIdx > currentPage ? targetIdx - 1 : targetIdx + 1;
+          _pageController.jumpToPage(neighbor);
+        }
+        _pageController
+            .animateToPage(
+              targetIdx,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.fastOutSlowIn,
+            )
+            .whenComplete(() {
+          _isProgrammaticJump = false;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageController
+      ..removeListener(_handlePageScroll)
+      ..dispose();
+    _internalPageNotifier.dispose();
+    _heightRevision.dispose();
+    super.dispose();
+  }
+
+  void _onChildHeightMeasured(int index, double height) {
+    if (height <= 0) return;
+    final prev = _pageHeights[index];
+    if (prev == null || (prev - height).abs() > 0.5) {
+      _pageHeights[index] = height;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _heightRevision.value++;
+        }
+      });
+    }
+  }
+
+  double _resolvedViewportHeight(double pageValue) {
+    if (widget.days.isEmpty) return 0.0;
+    final floorHeight = widget.minViewportHeight > 0
+        ? widget.minViewportHeight
+        : 0.0;
+
+    if (widget.stabilizeHeightAcrossPages) {
+      // Mantener un lienzo estable (máximo entre las páginas conocidas, la altura inicial
+      // calculada con el día de más horarios y el alto mínimo del viewport restante)
+      // para que deslizar de 5 horarios a 2 horarios jamás encoja ni sacuda la pantalla.
+      double maxKnown = widget.initialEstimatedHeight;
+      if (floorHeight > maxKnown) {
+        maxKnown = floorHeight;
+      }
+      for (final h in _pageHeights.values) {
+        if (h > maxKnown) {
+          maxKnown = h;
+        }
+      }
+      return maxKnown;
+    }
+
+    final maxIdx = widget.days.length - 1;
+    final clamped = pageValue.clamp(0.0, maxIdx.toDouble());
+    final lower = clamped.floor();
+    final upper = clamped.ceil();
+    final t = clamped - lower;
+
+    final fallback =
+        _pageHeights[_selectedIndex()] ?? widget.initialEstimatedHeight;
+    final hLower = _pageHeights[lower] ?? fallback;
+    final hUpper = _pageHeights[upper] ?? hLower;
+    final interp = hLower + (hUpper - hLower) * t;
+    return interp > floorHeight ? interp : floorHeight;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.days.isEmpty) return const SizedBox.shrink();
+
+    // Construir el PageView una sola vez como `child` estático de AnimatedBuilder
+    // para que el contenedor interpolador de altura jamás reconstruya las tarjetas durante el swipe.
+    final pageViewChild = PageView.builder(
+      controller: _pageController,
+      itemCount: widget.days.length,
+      padEnds: false,
+      allowImplicitScrolling: true,
+      physics: const _ClInstagramCarouselScrollPhysics(
+        parent: ClampingScrollPhysics(),
+      ),
+      onPageChanged: (index) {
+        if (_isProgrammaticJump) return;
+        if (index >= 0 &&
+            index < widget.days.length &&
+            !_sameDay(widget.days[index], widget.selectedDay)) {
+          widget.onDayChanged(widget.days[index]);
+        }
+      },
+      itemBuilder: (context, index) {
+        final day = widget.days[index];
+        return OverflowBox(
+          minHeight: 0,
+          maxHeight: double.infinity,
+          alignment: Alignment.topCenter,
+          child: _ClMeasuredDayPage(
+            key: ValueKey<String>(
+              '${day.year}-${day.month}-${day.day}-$index',
+            ),
+            onHeightChanged: (h) => _onChildHeightMeasured(index, h),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4.0),
+              child: widget.dayBuilder(context, day, index),
+            ),
+          ),
+        );
+      },
+    );
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([_activePageNotifier, _heightRevision]),
+      child: pageViewChild,
+      builder: (context, child) {
+        final h = _resolvedViewportHeight(_activePageNotifier.value);
+        return SizedBox(
+          height: h,
+          child: child,
+        );
+      },
+    );
+  }
+}
+
+class _ClMeasuredDayPage extends StatefulWidget {
+  final Widget child;
+  final ValueChanged<double> onHeightChanged;
+
+  const _ClMeasuredDayPage({
+    super.key,
+    required this.child,
+    required this.onHeightChanged,
+  });
+
+  @override
+  State<_ClMeasuredDayPage> createState() => _ClMeasuredDayPageState();
+}
+
+class _ClMeasuredDayPageState extends State<_ClMeasuredDayPage> {
+  final GlobalKey _boxKey = GlobalKey();
+  double? _lastHeight;
+
+  void _measure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final renderObj = _boxKey.currentContext?.findRenderObject();
+      if (renderObj is RenderBox && renderObj.hasSize) {
+        final h = renderObj.size.height;
+        if (h > 0 && (_lastHeight == null || (_lastHeight! - h).abs() > 0.5)) {
+          _lastHeight = h;
+          widget.onHeightChanged(h);
+        }
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _measure();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ClMeasuredDayPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _measure();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _measure();
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _measure();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: KeyedSubtree(
+          key: _boxKey,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Tira horizontal rápida de filtro por profesor ("Todos" + cada profesor con su conteo de horarios)
+/// que se muestra debajo de `ClDayPicker` solo cuando el día tiene más de 1 profesor.
+class ClProfessorFilterBar extends StatelessWidget {
+  final Map<String, int> professorCounts;
+  final String? selectedProfessor;
+  final int totalSchedulesCount;
+  final ValueChanged<String?> onSelected;
+
+  const ClProfessorFilterBar({
+    super.key,
+    required this.professorCounts,
+    required this.selectedProfessor,
+    required this.totalSchedulesCount,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final sortedProfs = professorCounts.keys.toList()..sort();
+
+    Widget buildChip({
+      required String label,
+      required int count,
+      required bool selected,
+      required VoidCallback onTap,
+      IconData? leadingIcon,
+    }) {
+      return Material(
+        color: selected ? cs.primary : cs.surfaceContainerLow,
+        shape: StadiumBorder(
+          side: selected
+              ? BorderSide.none
+              : BorderSide(color: cs.outlineVariant),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (leadingIcon != null) ...[
+                  Icon(
+                    leadingIcon,
+                    size: 15,
+                    color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  label,
+                  style: tt.labelMedium?.copyWith(
+                    color: selected ? cs.onPrimary : cs.onSurface,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? cs.onPrimary.withValues(alpha: 0.20)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: tt.labelSmall?.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        children: [
+          buildChip(
+            label: 'Todos los profesores',
+            count: totalSchedulesCount,
+            selected: selectedProfessor == null,
+            leadingIcon: Icons.people_outline_rounded,
+            onTap: () => onSelected(null),
+          ),
+          for (final prof in sortedProfs) ...[
+            const SizedBox(width: 8),
+            buildChip(
+              label: prof,
+              count: professorCounts[prof] ?? 0,
+              selected: selectedProfessor == prof,
+              onTap: () =>
+                  onSelected(selectedProfessor == prof ? null : prof),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Delegate para fijar (`SliverPersistentHeader(pinned: true)`) el bloque de calendario
+/// y filtro de profesores en la parte superior al hacer scroll por muchos horarios.
+class ClStickyHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final double extentHeight;
+  final Widget Function(BuildContext context, bool isPinned) builder;
+
+  const ClStickyHeaderDelegate({
+    required this.extentHeight,
+    required this.builder,
+  });
+
+  @override
+  double get minExtent => extentHeight;
+
+  @override
+  double get maxExtent => extentHeight;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final isPinned = shrinkOffset > 0.0 || overlapsContent;
+    return ClipRect(
+      child: SizedBox.expand(
+        child: builder(context, isPinned),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant ClStickyHeaderDelegate oldDelegate) {
+    return true;
+  }
 }

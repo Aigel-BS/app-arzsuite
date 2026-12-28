@@ -1854,6 +1854,9 @@ mixin _$ActivityScheduleModel {
   int? get cupoMaximo => throw _privateConstructorUsedError;
   @JsonKey(name: 'lugares_ocupados')
   List<String> get lugaresOcupados => throw _privateConstructorUsedError;
+  @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+  Map<String, List<String>> get lugaresPorFecha =>
+      throw _privateConstructorUsedError;
   @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
   List<int> get alumnosInscritos => throw _privateConstructorUsedError;
   @JsonKey(name: 'area_id')
@@ -1889,6 +1892,8 @@ abstract class $ActivityScheduleModelCopyWith<$Res> {
       @JsonKey(name: 'tiene_cupo') bool tieneCupo,
       @JsonKey(name: 'cupo_maximo') int? cupoMaximo,
       @JsonKey(name: 'lugares_ocupados') List<String> lugaresOcupados,
+      @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+      Map<String, List<String>> lugaresPorFecha,
       @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
       List<int> alumnosInscritos,
       @JsonKey(name: 'area_id') int? areaId,
@@ -1924,6 +1929,7 @@ class _$ActivityScheduleModelCopyWithImpl<$Res,
     Object? tieneCupo = null,
     Object? cupoMaximo = freezed,
     Object? lugaresOcupados = null,
+    Object? lugaresPorFecha = null,
     Object? alumnosInscritos = null,
     Object? areaId = freezed,
     Object? plano = freezed,
@@ -1973,6 +1979,10 @@ class _$ActivityScheduleModelCopyWithImpl<$Res,
           ? _value.lugaresOcupados
           : lugaresOcupados // ignore: cast_nullable_to_non_nullable
               as List<String>,
+      lugaresPorFecha: null == lugaresPorFecha
+          ? _value.lugaresPorFecha
+          : lugaresPorFecha // ignore: cast_nullable_to_non_nullable
+              as Map<String, List<String>>,
       alumnosInscritos: null == alumnosInscritos
           ? _value.alumnosInscritos
           : alumnosInscritos // ignore: cast_nullable_to_non_nullable
@@ -2024,6 +2034,8 @@ abstract class _$$ActivityScheduleModelImplCopyWith<$Res>
       @JsonKey(name: 'tiene_cupo') bool tieneCupo,
       @JsonKey(name: 'cupo_maximo') int? cupoMaximo,
       @JsonKey(name: 'lugares_ocupados') List<String> lugaresOcupados,
+      @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+      Map<String, List<String>> lugaresPorFecha,
       @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
       List<int> alumnosInscritos,
       @JsonKey(name: 'area_id') int? areaId,
@@ -2058,6 +2070,7 @@ class __$$ActivityScheduleModelImplCopyWithImpl<$Res>
     Object? tieneCupo = null,
     Object? cupoMaximo = freezed,
     Object? lugaresOcupados = null,
+    Object? lugaresPorFecha = null,
     Object? alumnosInscritos = null,
     Object? areaId = freezed,
     Object? plano = freezed,
@@ -2107,6 +2120,10 @@ class __$$ActivityScheduleModelImplCopyWithImpl<$Res>
           ? _value._lugaresOcupados
           : lugaresOcupados // ignore: cast_nullable_to_non_nullable
               as List<String>,
+      lugaresPorFecha: null == lugaresPorFecha
+          ? _value._lugaresPorFecha
+          : lugaresPorFecha // ignore: cast_nullable_to_non_nullable
+              as Map<String, List<String>>,
       alumnosInscritos: null == alumnosInscritos
           ? _value._alumnosInscritos
           : alumnosInscritos // ignore: cast_nullable_to_non_nullable
@@ -2139,11 +2156,14 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
       @JsonKey(name: 'cupo_maximo') this.cupoMaximo,
       @JsonKey(name: 'lugares_ocupados')
       final List<String> lugaresOcupados = const [],
+      @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+      final Map<String, List<String>> lugaresPorFecha = const {},
       @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
       final List<int> alumnosInscritos = const [],
       @JsonKey(name: 'area_id') this.areaId,
       @JsonKey(name: 'plano') this.plano})
       : _lugaresOcupados = lugaresOcupados,
+        _lugaresPorFecha = lugaresPorFecha,
         _alumnosInscritos = alumnosInscritos;
 
   factory _$ActivityScheduleModelImpl.fromJson(Map<String, dynamic> json) =>
@@ -2184,6 +2204,15 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
     if (_lugaresOcupados is EqualUnmodifiableListView) return _lugaresOcupados;
     // ignore: implicit_dynamic_type
     return EqualUnmodifiableListView(_lugaresOcupados);
+  }
+
+  final Map<String, List<String>> _lugaresPorFecha;
+  @override
+  @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+  Map<String, List<String>> get lugaresPorFecha {
+    if (_lugaresPorFecha is EqualUnmodifiableMapView) return _lugaresPorFecha;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableMapView(_lugaresPorFecha);
   }
 
   final List<int> _alumnosInscritos;
@@ -2233,6 +2262,8 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
             const DeepCollectionEquality()
                 .equals(other._lugaresOcupados, _lugaresOcupados) &&
             const DeepCollectionEquality()
+                .equals(other._lugaresPorFecha, _lugaresPorFecha) &&
+            const DeepCollectionEquality()
                 .equals(other._alumnosInscritos, _alumnosInscritos) &&
             (identical(other.areaId, areaId) || other.areaId == areaId) &&
             (identical(other.plano, plano) || other.plano == plano));
@@ -2253,6 +2284,7 @@ class _$ActivityScheduleModelImpl implements _ActivityScheduleModel {
       tieneCupo,
       cupoMaximo,
       const DeepCollectionEquality().hash(_lugaresOcupados),
+      const DeepCollectionEquality().hash(_lugaresPorFecha),
       const DeepCollectionEquality().hash(_alumnosInscritos),
       areaId,
       plano);
@@ -2287,6 +2319,8 @@ abstract class _ActivityScheduleModel implements ActivityScheduleModel {
           @JsonKey(name: 'tiene_cupo') final bool tieneCupo,
           @JsonKey(name: 'cupo_maximo') final int? cupoMaximo,
           @JsonKey(name: 'lugares_ocupados') final List<String> lugaresOcupados,
+          @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+          final Map<String, List<String>> lugaresPorFecha,
           @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
           final List<int> alumnosInscritos,
           @JsonKey(name: 'area_id') final int? areaId,
@@ -2327,6 +2361,9 @@ abstract class _ActivityScheduleModel implements ActivityScheduleModel {
   @override
   @JsonKey(name: 'lugares_ocupados')
   List<String> get lugaresOcupados;
+  @override
+  @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+  Map<String, List<String>> get lugaresPorFecha;
   @override
   @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList)
   List<int> get alumnosInscritos;

@@ -14,6 +14,20 @@ List<int> _parseIntList(dynamic json) {
       .toList();
 }
 
+/// Convierte `lugares_por_fecha` (que PHP puede enviar como `{}` Map o `[]` List vacía)
+/// a `Map<String, List<String>>` para conocer exactamente qué lugares están ocupados en cada fecha.
+Map<String, List<String>> _parseLugaresPorFecha(dynamic json) {
+  if (json is! Map) return const {};
+  final result = <String, List<String>>{};
+  json.forEach((key, value) {
+    if (value is List) {
+      result[key.toString()] =
+          value.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    }
+  });
+  return result;
+}
+
 @freezed
 class ActivityModel with _$ActivityModel {
   const factory ActivityModel({
@@ -123,6 +137,9 @@ class ActivityScheduleModel with _$ActivityScheduleModel {
     @JsonKey(name: 'tiene_cupo') @Default(false) bool tieneCupo,
     @JsonKey(name: 'cupo_maximo') int? cupoMaximo,
     @JsonKey(name: 'lugares_ocupados') @Default([]) List<String> lugaresOcupados,
+    @JsonKey(name: 'lugares_por_fecha', fromJson: _parseLugaresPorFecha)
+    @Default({})
+    Map<String, List<String>> lugaresPorFecha,
     @JsonKey(name: 'alumnos_inscritos', fromJson: _parseIntList) @Default([]) List<int> alumnosInscritos,
     @JsonKey(name: 'area_id') int? areaId,
     @JsonKey(name: 'plano') ActivityAreaPlanoModel? plano,

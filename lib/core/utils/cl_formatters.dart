@@ -46,6 +46,7 @@ class ClFormatters {
     'ramirez': 'ramírez',
     'garcia': 'garcía',
     'diaz': 'díaz',
+    'almazan': 'almazán',
   };
 
   /// Actividad: `ACADEMIA DE DANZA` -> `Academia de danza` (Mayúscula inicial y acentos completos).
@@ -61,24 +62,51 @@ class ClFormatters {
     return joined[0].toUpperCase() + joined.substring(1);
   }
 
-  /// Profesor: `MIGUEL ANGEL GAYTAN OLMOS` -> `Miguel Gaytán` (Primer nombre y primer apellido).
+  /// Profesor: `MIGUEL ANGEL GAYTAN OLMOS` -> `Miguel Gaytán`,
+  /// `LAURA ALMAZAN DE LA LUZ` -> `Laura Almazán` (Primer nombre y primer apellido real).
   static String professorName(String? raw, {bool lastNameFirst = false}) {
     if (raw == null || raw.trim().isEmpty) return 'Por asignar';
     final clean = raw
         .trim()
         .replaceFirst(RegExp(r'^\d+\s*'), '')
         .replaceAll(RegExp(r'\s+'), ' ');
-    final parts = clean.split(' ').map(_capitalizeWord).toList();
-    if (parts.length <= 2) return parts.join(' ');
+    final rawWords = clean.split(' ');
+    // Agrupar preposiciones ('de', 'del', 'la', 'las', 'los') con la palabra siguiente
+    // para no cortar apellidos compuestos como "Almazán de la Luz" en "Laura de".
+    const particles = {'de', 'del', 'la', 'las', 'el', 'los'};
+    final List<String> tokens = [];
+    int i = 0;
+    while (i < rawWords.length) {
+      if (particles.contains(rawWords[i].toLowerCase()) &&
+          i + 1 < rawWords.length) {
+        final buf = <String>[];
+        while (i < rawWords.length &&
+            particles.contains(rawWords[i].toLowerCase())) {
+          buf.add(_capitalizeWord(rawWords[i]));
+          i++;
+        }
+        if (i < rawWords.length) {
+          buf.add(_capitalizeWord(rawWords[i]));
+          i++;
+        }
+        tokens.add(buf.join(' '));
+      } else {
+        tokens.add(_capitalizeWord(rawWords[i]));
+        i++;
+      }
+    }
+
+    if (tokens.length <= 2) return tokens.join(' ');
     if (lastNameFirst) {
-      return '${parts[2]} ${parts[0]}';
+      final surnameIdx = tokens.length == 3 ? 1 : 2;
+      return '${tokens[surnameIdx]} ${tokens[0]}';
     }
-    if (parts.length == 3) {
-      // Ej: Nombre Apellido1 Apellido2 -> Nombre Apellido1
-      return '${parts[0]} ${parts[1]}';
+    if (tokens.length == 3) {
+      // Ej: Nombre Apellido1 Apellido2 (incl. "Laura Almazán de la Luz") -> Nombre Apellido1
+      return '${tokens[0]} ${tokens[1]}';
     }
-    // 4+ palabras (first_name + last_name): Nombre1 Nombre2 Apellido1 Apellido2 -> Nombre1 Apellido1
-    return '${parts[0]} ${parts[2]}';
+    // 4+ tokens: Nombre1 Nombre2 Apellido1 Apellido2 -> Nombre1 Apellido1
+    return '${tokens[0]} ${tokens[2]}';
   }
 
   /// Nombre de socio limpio: quita números iniciales y capitaliza cada palabra.
@@ -112,13 +140,104 @@ class ClFormatters {
     return clean;
   }
 
-  /// Duración: `(1 hrs hrs)` -> `1 h` o `45 min` (Sin punto y sin plural).
-  static String duration(String? raw) {
+  /// Extrae el total de minutos reales a partir de un rango (`"06:30 a 07:20"`)
+  /// o de cadenas de duración (`"0.8 hrs"`, `"1.25 h"`, `"50 min"`, `"1 hora con 15 min"`).
+  static int? _parseDurationMinutes({String? raw, String? timeRange}) {
+    if (timeRange != null && timeRange.trim().isNotEmpty) {
+      final rangeMatch = RegExp(
+        r'(\d{1,2}):(\d{2})\s*(?:a|-|–|al?)\s*(\d{1,2}):(\d{2})',
+        caseSensitive: false,
+      ).firstMatch(timeRange);
+      if (rangeMatch != null) {
+        final startMin = int.parse(rangeMatch.group(1)!) * 60 +
+            int.parse(rangeMatch.group(2)!);
+        final endMin = int.parse(rangeMatch.group(3)!) * 60 +
+            int.parse(rangeMatch.group(4)!);
+        final diff = endMin - startMin;
+        if (diff > 0) return diff;
+      }
+    }
+
+    if (raw == null || raw.trim().isEmpty) return null;
+    final s = raw.trim().replaceAll(RegExp(r'[()]'), '');
+
+    // 1. Formato compuesto ej. "1 hora con 15 min" o "1 h 30 min"
+    final compoundMatch = RegExp(
+      r'(\d+)\s*(?:horas?|hrs?|h)\b(?:\s*(?:con|y)?\s*(\d+)\s*(?:minutos?|mins?|min|m)\b)?',
+      caseSensitive: false,
+    ).firstMatch(s);
+    if (compoundMatch != null && !s.contains('.')) {
+      final h = int.tryParse(compoundMatch.group(1)!) ?? 0;
+      final m = int.tryParse(compoundMatch.group(2) ?? '0') ?? 0;
+      final total = h * 60 + m;
+      if (total > 0) return total;
+    }
+
+    // 2. Solo minutos ej. "50 min"
+    final onlyMinMatch = RegExp(
+      r'^(\d+)\s*(?:minutos?|mins?|min|m)\b',
+      caseSensitive: false,
+    ).firstMatch(s);
+    if (onlyMinMatch != null) {
+      final m = int.tryParse(onlyMinMatch.group(1)!);
+      if (m != null && m > 0) return m;
+    }
+
+    // 3. Horas decimales ej. "0.8 hrs", "1.5 h", "1.25 hrs"
+    final decimalHrMatch = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:horas?|hrs?|h)\b',
+      caseSensitive: false,
+    ).firstMatch(s);
+    if (decimalHrMatch != null) {
+      final val = double.tryParse(decimalHrMatch.group(1)!);
+      if (val != null && val > 0) {
+        final rawMins = (val * 60).round();
+        // Si venía redondeado a 1 decimal en horas (ej. 0.8 -> 48 min por 50/60=0.833, o 0.7 -> 42 min por 40/60=0.666),
+        // ajustar al múltiplo de 5 minutos más cercano cuando la fracción original tenía 1 solo decimal.
+        final fracParts = decimalHrMatch.group(1)!.split('.');
+        if (fracParts.length == 2 && fracParts[1].length == 1) {
+          return ((rawMins / 5).round() * 5);
+        }
+        return rawMins;
+      }
+    }
+
+    return null;
+  }
+
+  /// Duración legible y natural:
+  /// - Menos de 1 hora: `50 min`, `45 min`
+  /// - Horas exactas: `1 hora`, `2 horas` (o `1 h`, `2 h` si `compact: true`)
+  /// - Horas con minutos: `1 hora con 15 min` (o `1 h 15 min` si `compact: true`)
+  static String duration(
+    String? raw, {
+    String? timeRange,
+    bool compact = false,
+  }) {
+    final totalMin = _parseDurationMinutes(raw: raw, timeRange: timeRange);
+    if (totalMin != null && totalMin > 0) {
+      if (totalMin < 60) {
+        return '$totalMin min';
+      }
+      final hrs = totalMin ~/ 60;
+      final mins = totalMin % 60;
+      if (compact) {
+        return mins > 0 ? '$hrs h ${mins}m' : '$hrs h';
+      }
+      final hrWord = hrs == 1 ? '1 hora' : '$hrs horas';
+      return mins > 0 ? '$hrWord con $mins min' : hrWord;
+    }
+
     if (raw == null || raw.trim().isEmpty) return '';
     String s = raw.trim().replaceAll(RegExp(r'[()]'), '');
-    s = s.replaceAll(RegExp(r'\b(hrs|hr|horas|hora)\b(\s+\1\b)*', caseSensitive: false), 'h');
-    s = s.replaceAll(RegExp(r'\b(mins|min|minutos|minuto)\b', caseSensitive: false), 'min');
-    s = s.replaceAll(RegExp(r'\bh\s+h\b'), 'h');
+    s = s.replaceAll(
+      RegExp(r'\b(hrs|hr|horas|hora)\b(\s+\1\b)*', caseSensitive: false),
+      compact ? 'h' : 'hora',
+    );
+    s = s.replaceAll(
+      RegExp(r'\b(mins|min|minutos|minuto)\b', caseSensitive: false),
+      'min',
+    );
     return s.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 

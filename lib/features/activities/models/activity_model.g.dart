@@ -195,6 +195,7 @@ _$ActivityScheduleModelImpl _$$ActivityScheduleModelImplFromJson(
               ?.map((e) => e as String)
               .toList() ??
           const [],
+      lugaresPorFecha: _parseLugaresPorFecha(json['lugares_por_fecha']),
       alumnosInscritos: json['alumnos_inscritos'] == null
           ? const []
           : _parseIntList(json['alumnos_inscritos']),
@@ -219,6 +220,7 @@ Map<String, dynamic> _$$ActivityScheduleModelImplToJson(
       'tiene_cupo': instance.tieneCupo,
       'cupo_maximo': instance.cupoMaximo,
       'lugares_ocupados': instance.lugaresOcupados,
+      'lugares_por_fecha': instance.lugaresPorFecha,
       'alumnos_inscritos': instance.alumnosInscritos,
       'area_id': instance.areaId,
       'plano': instance.plano,

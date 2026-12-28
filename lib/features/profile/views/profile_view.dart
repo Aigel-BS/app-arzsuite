@@ -3555,9 +3555,14 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     String formattedDate = '';
     if (h['trandate'] != null) {
       try {
-        final d = DateTime.parse(h['trandate'].toString());
+        final d = DateTime.parse(h['trandate'].toString()).toLocal();
         const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        formattedDate = '${d.day} de ${months[d.month - 1]} del ${d.year}';
+        final hh = d.hour.toString().padLeft(2, '0');
+        final mm = d.minute.toString().padLeft(2, '0');
+        final hasRealTime = !(d.hour == 0 && d.minute == 0 && d.second == 0);
+        formattedDate = hasRealTime
+            ? '${d.day} de ${months[d.month - 1]} del ${d.year} · $hh:$mm'
+            : '${d.day} de ${months[d.month - 1]} del ${d.year}';
       } catch (_) {
         formattedDate = h['trandate'].toString().split(' ')[0];
       }

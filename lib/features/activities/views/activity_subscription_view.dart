@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,9 +44,10 @@ class ActivitySubscriptionView extends ConsumerStatefulWidget {
 
 class _ActivitySubscriptionViewState
     extends ConsumerState<ActivitySubscriptionView> {
-  int? _selectedGroupId;
-  String? _selectedScheduleKey; // "equipoId-horarioId" o "equipoId-null"
-  int _selectedWeekdayFilter = 0;
+  String? _selectedScheduleKey; // "grupoId-equipoId-horarioId"
+  DateTime? _selectedDate;
+  String? _selectedProfessorFilter; // Nombre limpio del profesor (ej. "Laura Almazán")
+  final ValueNotifier<double> _dayPageProgress = ValueNotifier<double>(0.0);
 
   @override
   void initState() {
@@ -52,197 +55,454 @@ class _ActivitySubscriptionViewState
     _initDefaultSelection();
   }
 
+  @override
+  void dispose() {
+    _dayPageProgress.dispose();
+    super.dispose();
+  }
+
+  static String _nowHm(DateTime now) =>
+      '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
+  static bool _isSameCalendarDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  static String _ymd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Calcula los lugares ocupados en un horario para una fecha concreta `targetDate`
+  /// usando `lugaresPorFecha` (tanto fechas exactas `YYYY-MM-DD` como rangos `start..end`).
+  static List<String> _occupiedSeatsForDate(
+    ActivityScheduleModel h,
+    DateTime? targetDate,
+  ) {
+    if (targetDate == null) return h.lugaresOcupados;
+    final targetKey = _ymd(targetDate);
+    final occupied = <String>{};
+    h.lugaresPorFecha.forEach((key, seats) {
+      if (key == targetKey || key == 'permanente') {
+        occupied.addAll(seats);
+      } else if (key.contains('..')) {
+        final parts = key.split('..');
+        if (parts.length == 2) {
+          final start = parts[0] == 'inicio' ? '0000-01-01' : parts[0];
+          final end = parts[1];
+          if (targetKey.compareTo(start) >= 0 && targetKey.compareTo(end) <= 0) {
+            occupied.addAll(seats);
+          }
+        }
+      }
+    });
+    return occupied.toList();
+  }
+
+  /// Calcula los lugares disponibles reales para la fecha seleccionada `selectedDate`.
+  static int? _spotsAvailableForDate(
+    ActivityGroupModel grupo,
+    ActivityScheduleModel h,
+    DateTime? selectedDate,
+  ) {
+    if (selectedDate == null) {
+      return h.tieneCupo
+          ? h.cupoDisponible
+          : (grupo.tieneCupo ? grupo.cupoDisponible : null);
+    }
+    int? maxCap = h.tieneCupo && (h.cupoMaximo ?? 0) > 0 ? h.cupoMaximo : null;
+    if (maxCap == null && h.plano != null) {
+      final activeSeats = h.plano!.posiciones
+          .where((p) => p.isActive && p.tipo == 'lugar')
+          .length;
+      if (activeSeats > 0) maxCap = activeSeats;
+    }
+    if (maxCap == null || maxCap <= 0) {
+      return h.tieneCupo
+          ? h.cupoDisponible
+          : (grupo.tieneCupo ? grupo.cupoDisponible : null);
+    }
+    if (h.lugaresPorFecha.isNotEmpty || h.plano != null) {
+      final occCount = _occupiedSeatsForDate(h, selectedDate).length;
+      return (maxCap - occCount).clamp(0, maxCap);
+    }
+    return h.cupoDisponible;
+  }
+
   void _initDefaultSelection() {
     final grupos = widget.activity.grupos;
     if (grupos.isEmpty) return;
 
-    ActivityGroupModel? firstAvailable;
-    for (final g in grupos) {
-      final full = g.tieneCupo && (g.cupoDisponible ?? 0) <= 0;
-      if (!full) {
-        firstAvailable = g;
-        break;
-      }
-    }
-    firstAvailable ??= grupos.first;
-    _selectedGroupId = firstAvailable.id;
-
-    final upcomingDays = _computeUpcomingWeekdays(firstAvailable);
+    final upcomingDays = _computeUpcomingDays(grupos);
     if (upcomingDays.isNotEmpty) {
-      _selectedWeekdayFilter = upcomingDays.first['weekday'] as int;
+      final now = DateTime.now();
+      // Preferir el primer día que tenga al menos un horario disponible (que no haya pasado ni esté lleno)
+      DateTime chosenDay = upcomingDays.first;
+      for (final cand in upcomingDays) {
+        final candOpts = _buildSessionOptions(
+          grupos,
+          selectedDate: cand,
+          now: now,
+        );
+        if (candOpts.any((o) => o.isSelectable)) {
+          chosenDay = cand;
+          break;
+        }
+      }
+      _selectedDate = chosenDay;
     }
 
     final options = _buildSessionOptions(
-      firstAvailable,
-      weekdayFilter:
-          (widget.activity.tieneCosto ||
-                  firstAvailable.requiereSeleccionLugares) &&
-              upcomingDays.isNotEmpty
-              ? _selectedWeekdayFilter
-              : null,
+      grupos,
+      selectedDate: _selectedDate,
+      now: DateTime.now(),
     );
-    final firstOpen = options.where((o) => !o.isFull).firstOrNull;
+    final firstOpen = options.where((o) => o.isSelectable).firstOrNull;
     if (firstOpen != null) {
       _selectedScheduleKey = firstOpen.key;
     }
   }
 
-  List<Map<String, dynamic>> _computeUpcomingWeekdays(
-    ActivityGroupModel grupo,
-  ) {
-    final Map<int, String> latestEndByDay = {};
-    for (final eq in grupo.equipos) {
-      for (final h in eq.horarios) {
-        if (h.diaSemana >= 1 && h.diaSemana <= 7) {
-          final endStr =
-              h.horaFin.length >= 5 ? h.horaFin.substring(0, 5) : '23:59';
-          final prev = latestEndByDay[h.diaSemana];
-          if (prev == null || endStr.compareTo(prev) > 0) {
-            latestEndByDay[h.diaSemana] = endStr;
+  /// Calcula los próximos 21 días calendario que tienen clases programadas en cualquiera
+  /// de los grupos/profesores de la actividad para que el socio pueda deslizar libremente
+  /// hacia la izquierda o derecha por los días disponibles.
+  List<DateTime> _computeUpcomingDays(List<ActivityGroupModel> grupos) {
+    final Set<int> weekdaysWithClasses = {};
+    for (final g in grupos) {
+      for (final eq in g.equipos) {
+        for (final h in eq.horarios) {
+          if (h.diaSemana >= 1 && h.diaSemana <= 7) {
+            weekdaysWithClasses.add(h.diaSemana);
           }
         }
       }
     }
-    if (latestEndByDay.isEmpty) return [];
+    if (weekdaysWithClasses.isEmpty) return [];
 
     final now = DateTime.now();
-    final nowHm =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    final List<Map<String, dynamic>> result = [];
-    for (int i = 0; i < 8; i++) {
-      final d = DateTime(now.year, now.month, now.day).add(Duration(days: i));
-      final latestEnd = latestEndByDay[d.weekday];
-      if (latestEnd == null) continue;
-      if (i == 0 && nowHm.compareTo(latestEnd) >= 0) {
-        continue; // Las clases de hoy ya terminaron; su próxima sesión es la semana entrante
-      }
-      if (!result.any((r) => r['weekday'] == d.weekday)) {
-        result.add({'date': d, 'weekday': d.weekday});
+    final today = DateTime(now.year, now.month, now.day);
+    final List<DateTime> result = [];
+    for (int i = 0; i < 21; i++) {
+      final d = today.add(Duration(days: i));
+      if (weekdaysWithClasses.contains(d.weekday)) {
+        result.add(d);
       }
     }
     return result;
   }
 
+  static String? _cleanActivityDescription(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    // Ignorar etiquetas heredadas de importación como "Área: Bienestar", "Area: Cultural", "Espacio: ..."
+    final lower = trimmed.toLowerCase();
+    if (RegExp(r'^(área|area|espacio)\s*:').hasMatch(lower)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static bool _groupHasAgeRestriction(ActivityGroupModel? g) =>
+      g != null && (g.edadMin != null || g.edadMax != null);
+
+  void _selectCalendarDay(
+    DateTime picked,
+    List<ActivityGroupModel> grupos,
+  ) {
+    setState(() {
+      _selectedDate = picked;
+      final opts = _buildSessionOptions(
+        grupos,
+        selectedDate: picked,
+        now: DateTime.now(),
+      );
+      _selectedScheduleKey =
+          opts.where((o) => o.isSelectable).firstOrNull?.key;
+    });
+  }
+
+  Widget _buildSessionOptionCard(
+    BuildContext context, {
+    required _SessionOption opt,
+    required bool isSelected,
+    required String seatWord,
+    required VoidCallback? onTap,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final isDisabled = !opt.isSelectable;
+
+    late ClStatusBadge statusBadge;
+    if (opt.isPast) {
+      statusBadge = const ClStatusBadge(
+        label: 'Ya pasó',
+        variant: ClBadgeVariant.neutral,
+        icon: Icons.history_rounded,
+      );
+    } else if (opt.isFull) {
+      statusBadge = const ClStatusBadge(
+        label: 'Lleno',
+        variant: ClBadgeVariant.error,
+      );
+    } else if (opt.tieneCupo && opt.spotsAvailable != null) {
+      final n = opt.spotsAvailable!;
+      final unitWord = opt.grupo.requiereSeleccionLugares
+          ? (n == 1 ? seatWord : '${seatWord}s')
+          : (n == 1 ? 'lugar' : 'lugares');
+      statusBadge = ClStatusBadge(
+        label: n <= 6 ? '$n $unitWord' : 'Con lugares',
+        variant: n <= 4 ? ClBadgeVariant.warning : ClBadgeVariant.success,
+      );
+    } else {
+      statusBadge = const ClStatusBadge(
+        label: 'Con lugares',
+        variant: ClBadgeVariant.success,
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ClTokens.space3),
+      child: Opacity(
+        opacity: opt.isPast ? 0.56 : 1.0,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          decoration: BoxDecoration(
+            color: opt.isPast
+                ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
+                : cs.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(
+              ClTokens.radiusLargeIncreased,
+            ),
+            border: Border.all(
+              color: isSelected ? cs.primary : cs.outlineVariant,
+              width: isSelected ? 2 : 1,
+            ),
+            boxShadow: opt.isPast
+                ? const []
+                : ClTokens.elevationLevel1(
+                    Theme.of(context).brightness == Brightness.dark,
+                  ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(
+                ClTokens.radiusLargeIncreased,
+              ),
+              onTap: isDisabled ? null : onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(ClTokens.space5),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            opt.title,
+                            style: tt.titleSmall?.copyWith(
+                              color: isDisabled
+                                  ? cs.onSurface.withValues(alpha: 0.45)
+                                  : cs.onSurface,
+                            ),
+                          ),
+                          if (opt.subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              opt.subtitle,
+                              style: tt.bodySmall?.copyWith(
+                                color: isDisabled
+                                    ? cs.onSurfaceVariant
+                                        .withValues(alpha: 0.65)
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: ClTokens.space3),
+                    statusBadge,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<_SessionOption> _buildSessionOptions(
-    ActivityGroupModel grupo, {
-    int? weekdayFilter,
+    List<ActivityGroupModel> grupos, {
+    DateTime? selectedDate,
+    DateTime? now,
   }) {
     final List<_SessionOption> list = [];
     final isTeamBlock = widget.activity.tipo == 'deporte_equipo';
+    final refNow = now ?? DateTime.now();
+    final nowHm = _nowHm(refNow);
+    final isTodaySelected =
+        selectedDate != null && _isSameCalendarDay(selectedDate, refNow);
+    final weekdayFilter = selectedDate?.weekday;
 
     if (isTeamBlock) {
-      for (final eq in grupo.equipos) {
-        final daysSet = <int>{};
-        String? startStr;
-        String? endStr;
-        String? prof;
-        String? area;
-        for (final h in eq.horarios) {
-          daysSet.add(h.diaSemana);
-          if (h.horaInicio.length >= 5) {
-            startStr ??= h.horaInicio.substring(0, 5);
+      for (final grupo in grupos) {
+        for (final eq in grupo.equipos) {
+          final daysSet = <int>{};
+          String? startStr;
+          String? endStr;
+          String? prof;
+          String? area;
+          for (final h in eq.horarios) {
+            daysSet.add(h.diaSemana);
+            if (h.horaInicio.length >= 5) {
+              startStr ??= h.horaInicio.substring(0, 5);
+            }
+            if (h.horaFin.length >= 5) {
+              endStr ??= h.horaFin.substring(0, 5);
+            }
+            prof ??= h.profesorName;
+            area ??= h.areaName ?? h.lugar;
           }
-          if (h.horaFin.length >= 5) {
-            endStr ??= h.horaFin.substring(0, 5);
+          if (weekdayFilter != null && !daysSet.contains(weekdayFilter)) {
+            continue;
           }
-          prof ??= h.profesorName;
-          area ??= h.areaName ?? h.lugar;
-        }
-        final sortedDays = daysSet.toList()..sort();
-        final daysLabel = _formatDaysCompact(sortedDays);
-        final timeRange = (startStr != null && endStr != null)
-            ? '$startStr a $endStr'
-            : (startStr ?? 'Horario variable');
-        final title = daysLabel.isNotEmpty
-            ? '$daysLabel · $timeRange'
-            : ClFormatters.activityName(eq.nombre);
-        final subtitleParts = <String>[];
-        if (prof?.trim().isNotEmpty == true) {
-          subtitleParts.add(ClFormatters.professorName(prof));
-        } else if (eq.nombre.trim().isNotEmpty) {
-          subtitleParts.add(ClFormatters.activityName(eq.nombre));
-        }
-        if (area?.trim().isNotEmpty == true) {
-          subtitleParts.add(area!.trim());
-        }
-        final int? spots = grupo.tieneCupo ? grupo.cupoDisponible : null;
-        final bool full = grupo.tieneCupo && (spots ?? 0) <= 0;
+          final sortedDays = daysSet.toList()..sort();
+          final daysLabel = _formatDaysCompact(sortedDays);
+          final timeRange = (startStr != null && endStr != null)
+              ? '$startStr a $endStr'
+              : (startStr ?? 'Horario variable');
+          final title = weekdayFilter != null
+              ? timeRange
+              : (daysLabel.isNotEmpty
+                  ? '$daysLabel · $timeRange'
+                  : ClFormatters.activityName(eq.nombre));
 
-        list.add(
-          _SessionOption(
-            key: '${eq.id}-null',
-            grupo: grupo,
-            equipo: eq,
-            horario: eq.horarios.isNotEmpty ? eq.horarios.first : null,
-            title: title,
-            subtitle: subtitleParts.join(' · '),
-            spotsAvailable: spots,
-            tieneCupo: grupo.tieneCupo,
-            isFull: full,
-            weekdays: sortedDays,
-          ),
-        );
+          final subtitleParts = <String>[];
+          final profClean = prof?.trim().isNotEmpty == true
+              ? ClFormatters.professorName(prof)
+              : null;
+          final effectiveProf =
+              (profClean != null && profClean != 'Por asignar')
+                  ? profClean
+                  : null;
+          if (effectiveProf != null) {
+            subtitleParts.add(effectiveProf);
+          }
+          if (area?.trim().isNotEmpty == true) {
+            subtitleParts.add(area!.trim());
+          }
+          final int? spots = grupo.tieneCupo ? grupo.cupoDisponible : null;
+          final bool full = grupo.tieneCupo && (spots ?? 0) <= 0;
+          final bool pastToday = isTodaySelected &&
+              startStr != null &&
+              nowHm.compareTo(startStr) >= 0;
+
+          list.add(
+            _SessionOption(
+              key: '${grupo.id}-${eq.id}-null',
+              grupo: grupo,
+              equipo: eq,
+              horario: eq.horarios.isNotEmpty ? eq.horarios.first : null,
+              title: title,
+              startHm: startStr ?? '99:99',
+              subtitle: subtitleParts.join(' · '),
+              professorName: effectiveProf,
+              spotsAvailable: spots,
+              tieneCupo: grupo.tieneCupo,
+              isFull: full,
+              isPast: pastToday,
+              weekdays: sortedDays,
+            ),
+          );
+        }
       }
+      list.sort((a, b) {
+        if (a.isPast != b.isPast) {
+          // Primero los horarios próximos disponibles y hasta abajo los que ya pasaron hoy
+          return a.isPast ? 1 : -1;
+        }
+        return a.startHm.compareTo(b.startHm);
+      });
       return list;
     }
 
-    // Actividades individuales / grupales: agrupar por horario o mostrar las sesiones del día
-    for (final eq in grupo.equipos) {
-      for (final h in eq.horarios) {
-        if (weekdayFilter != null &&
-            weekdayFilter > 0 &&
-            h.diaSemana != weekdayFilter) {
-          continue;
+    // Actividades individuales / grupales: mostrar TODOS los horarios de TODOS los profesores/clases de ese día
+    for (final grupo in grupos) {
+      for (final eq in grupo.equipos) {
+        for (final h in eq.horarios) {
+          if (weekdayFilter != null &&
+              weekdayFilter > 0 &&
+              h.diaSemana != weekdayFilter) {
+            continue;
+          }
+          final start = h.horaInicio.length >= 5
+              ? h.horaInicio.substring(0, 5)
+              : h.horaInicio;
+          final end =
+              h.horaFin.length >= 5 ? h.horaFin.substring(0, 5) : h.horaFin;
+          final dayLabel = _formatDaysCompact([h.diaSemana]);
+          final title = weekdayFilter != null
+              ? '$start a $end'
+              : '$dayLabel · $start a $end';
+
+          final profClean = h.profesorName?.trim().isNotEmpty == true
+              ? ClFormatters.professorName(h.profesorName)
+              : null;
+          final effectiveProf =
+              (profClean != null && profClean != 'Por asignar')
+                  ? profClean
+                  : null;
+          final placeClean = h.areaName?.trim().isNotEmpty == true
+              ? h.areaName!.trim()
+              : (h.lugar?.trim().isNotEmpty == true ? h.lugar!.trim() : null);
+
+          // Solo profesor y área donde se impartirá (sin el título de la clase/grupo)
+          final subtitleParts = <String>[
+            if (effectiveProf != null) effectiveProf,
+            if (placeClean != null) placeClean,
+          ];
+
+          final int? spots = _spotsAvailableForDate(grupo, h, selectedDate);
+          final bool tieneCupo =
+              h.tieneCupo || grupo.tieneCupo || spots != null;
+          final bool full = tieneCupo && spots != null && spots <= 0;
+          // Si es hoy y la hora de inicio ya pasó (ej. 08:00 cuando son las 13:41), queda inhabilitada
+          final bool pastToday =
+              isTodaySelected && start.length >= 5 && nowHm.compareTo(start) >= 0;
+
+          list.add(
+            _SessionOption(
+              key: '${grupo.id}-${eq.id}-${h.id}',
+              grupo: grupo,
+              equipo: eq,
+              horario: h,
+              title: title,
+              startHm: start,
+              subtitle: subtitleParts.join(' · '),
+              professorName: effectiveProf,
+              spotsAvailable: spots,
+              tieneCupo: tieneCupo,
+              isFull: full,
+              isPast: pastToday,
+              weekdays: [h.diaSemana],
+            ),
+          );
         }
-        final start =
-            h.horaInicio.length >= 5 ? h.horaInicio.substring(0, 5) : h.horaInicio;
-        final end =
-            h.horaFin.length >= 5 ? h.horaFin.substring(0, 5) : h.horaFin;
-        final dayLabel = _formatDaysCompact([h.diaSemana]);
-        final title = weekdayFilter != null
-            ? '$start a $end'
-            : '$dayLabel · $start a $end';
-
-        final profClean = h.profesorName?.trim().isNotEmpty == true
-            ? ClFormatters.professorName(h.profesorName)
-            : null;
-        final placeClean = h.areaName?.trim().isNotEmpty == true
-            ? h.areaName!.trim()
-            : (h.lugar?.trim().isNotEmpty == true ? h.lugar!.trim() : null);
-
-        final subtitleParts = <String>[
-          if (profClean != null && profClean != 'Por asignar') profClean,
-          if (placeClean != null) placeClean,
-        ];
-
-        final int? spots = h.tieneCupo
-            ? h.cupoDisponible
-            : (grupo.tieneCupo ? grupo.cupoDisponible : null);
-        final bool tieneCupo = h.tieneCupo || grupo.tieneCupo;
-        final bool full = tieneCupo && spots != null && spots <= 0;
-
-        list.add(
-          _SessionOption(
-            key: '${eq.id}-${h.id}',
-            grupo: grupo,
-            equipo: eq,
-            horario: h,
-            title: title,
-            subtitle: subtitleParts.join(' · '),
-            spotsAvailable: spots,
-            tieneCupo: tieneCupo,
-            isFull: full,
-            weekdays: [h.diaSemana],
-          ),
-        );
       }
     }
 
     list.sort((a, b) {
+      // 1. Poner primero los horarios que aún no pasan (del más cercano al actual hacia el más lejano)
+      //    y mandar hasta el final de la lista los horarios de hoy que ya pasaron.
+      if (a.isPast != b.isPast) {
+        return a.isPast ? 1 : -1;
+      }
       final da = a.weekdays.isNotEmpty ? a.weekdays.first : 9;
       final db = b.weekdays.isNotEmpty ? b.weekdays.first : 9;
       if (da != db) return da.compareTo(db);
-      return a.title.compareTo(b.title);
+      final cmpTime = a.startHm.compareTo(b.startHm);
+      if (cmpTime != 0) return cmpTime;
+      return a.subtitle.compareTo(b.subtitle);
     });
     return list;
   }
@@ -329,43 +589,57 @@ class _ActivitySubscriptionViewState
     final isFav = favoriteIds.contains(widget.activity.id);
 
     final grupos = widget.activity.grupos;
-    ActivityGroupModel? activeGroup;
-    if (_selectedGroupId != null) {
-      activeGroup = grupos.where((g) => g.id == _selectedGroupId).firstOrNull;
-    }
-    activeGroup ??= grupos.firstOrNull;
+    final upcomingDays = _computeUpcomingDays(grupos);
+    final useDayTabs = upcomingDays.isNotEmpty;
 
-    final upcomingWeekdays = activeGroup != null
-        ? _computeUpcomingWeekdays(activeGroup)
-        : <Map<String, dynamic>>[];
-
-    final useDayTabs =
-        (widget.activity.tieneCosto ||
-            (activeGroup?.requiereSeleccionLugares ?? false)) &&
-        upcomingWeekdays.length > 1;
-
+    DateTime? activeDay = _selectedDate;
     if (useDayTabs &&
-        !upcomingWeekdays.any((d) => d['weekday'] == _selectedWeekdayFilter)) {
-      _selectedWeekdayFilter = upcomingWeekdays.first['weekday'] as int;
+        (activeDay == null ||
+            !upcomingDays.any((d) => _isSameCalendarDay(d, activeDay!)))) {
+      activeDay = upcomingDays.first;
     }
 
-    final sessionOptions = activeGroup != null
-        ? _buildSessionOptions(
-            activeGroup,
-            weekdayFilter: useDayTabs ? _selectedWeekdayFilter : null,
-          )
-        : <_SessionOption>[];
+    final now = DateTime.now();
+    final allDayOptions = _buildSessionOptions(
+      grupos,
+      selectedDate: useDayTabs ? activeDay : null,
+      now: now,
+    );
+
+    // Contabilizar los profesores disponibles en este día para habilitar filtro solo si hay > 1
+    final Map<String, int> professorCountsForDay = {};
+    for (final opt in allDayOptions) {
+      final p = opt.professorName;
+      if (p != null && p.isNotEmpty) {
+        professorCountsForDay[p] = (professorCountsForDay[p] ?? 0) + 1;
+      }
+    }
+    final bool hasMultipleProfessorsOnDay = professorCountsForDay.length > 1;
+    final String? effectiveProfessorFilter =
+        (hasMultipleProfessorsOnDay &&
+                _selectedProfessorFilter != null &&
+                professorCountsForDay.containsKey(_selectedProfessorFilter))
+            ? _selectedProfessorFilter
+            : null;
+
+    final sessionOptions = effectiveProfessorFilter != null
+        ? allDayOptions
+            .where((o) => o.professorName == effectiveProfessorFilter)
+            .toList()
+        : allDayOptions;
 
     final selectedOption = sessionOptions
-            .where((o) => o.key == _selectedScheduleKey)
+            .where((o) => o.key == _selectedScheduleKey && o.isSelectable)
             .firstOrNull ??
-        sessionOptions.where((o) => !o.isFull).firstOrNull;
+        sessionOptions.where((o) => o.isSelectable).firstOrNull;
+    final activeGroup = selectedOption?.grupo ?? grupos.firstOrNull;
 
     final resolvedBanner =
         ApiEndpoints.resolveMediaUrl(widget.activity.bannerUrl);
     final cleanTitle = ClFormatters.activityName(widget.activity.nombre);
-    final eyebrow =
-        '${_categoryEyebrow(widget.activity)} · ${_audienceEyebrow(activeGroup)}';
+    final eyebrow = _groupHasAgeRestriction(activeGroup)
+        ? '${_categoryEyebrow(widget.activity)} · ${_audienceEyebrow(activeGroup)}'
+        : _categoryEyebrow(widget.activity);
 
     // Ubicación principal (Dónde)
     final rawClub = (widget.activity.clubName ?? 'Centro Libanés')
@@ -391,11 +665,12 @@ class _ActivitySubscriptionViewState
     final whereTitle = firstArea != null
         ? ClFormatters.location(firstArea, unit: rawClub)
         : ClFormatters.location(rawClub);
-    final whereSubtitle = widget.activity.descripcion?.trim().isNotEmpty == true
-        ? widget.activity.descripcion!.trim()
-        : 'Exclusivo para socios';
+    final whereSubtitle = _cleanActivityDescription(widget.activity.descripcion);
+    final hasAgeRestriction = _groupHasAgeRestriction(activeGroup);
 
-    final requiresSeat = activeGroup?.requiereSeleccionLugares ?? false;
+    final requiresSeat = selectedOption != null
+        ? selectedOption.grupo.requiereSeleccionLugares
+        : grupos.any((g) => g.requiereSeleccionLugares);
     final seatWord = _seatNoun(widget.activity);
     final profileForCta = ref.watch(profileProvider).valueOrNull;
     final hasFamilyMembers =
@@ -406,34 +681,57 @@ class _ActivitySubscriptionViewState
             : 'Elegir mi $seatWord')
         : 'Inscribirme';
 
-    DateTime? selectedSessionDate;
-    if (useDayTabs) {
-      selectedSessionDate = upcomingWeekdays
-          .where((d) => d['weekday'] == _selectedWeekdayFilter)
-          .map((d) => d['date'] as DateTime)
-          .firstOrNull;
-    }
+    DateTime? selectedSessionDate = useDayTabs ? activeDay : null;
     if (selectedSessionDate == null &&
         selectedOption != null &&
         selectedOption.weekdays.isNotEmpty) {
       final targetWd = selectedOption.weekdays.first;
-      final endHm = selectedOption.horario != null &&
-              selectedOption.horario!.horaFin.length >= 5
-          ? selectedOption.horario!.horaFin.substring(0, 5)
-          : '23:59';
-      final now = DateTime.now();
-      final nowHm =
-          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      final startHm = selectedOption.startHm;
+      final nowHm = _nowHm(now);
       for (int i = 0; i < 8; i++) {
         final cand =
             DateTime(now.year, now.month, now.day).add(Duration(days: i));
         if (cand.weekday == targetWd) {
-          if (i == 0 && nowHm.compareTo(endHm) >= 0) continue;
+          if (i == 0 && nowHm.compareTo(startHm) >= 0) continue;
           selectedSessionDate = cand;
           break;
         }
       }
     }
+
+    final mediaQuery = MediaQuery.of(context);
+    final topSafePadding = mediaQuery.padding.top;
+    // Altura fija del encabezado pegajoso (StatusBar al anclarse + Eyebrow/Título + ClDayPicker + Tira de profesores si aplica)
+    double stickyScheduleHeaderHeight = topSafePadding + 62.0;
+    if (useDayTabs && activeDay != null) {
+      stickyScheduleHeaderHeight += 76.0; // 12 gap + 64 ClDayPicker
+    }
+    if (hasMultipleProfessorsOnDay) {
+      stickyScheduleHeaderHeight += 46.0; // 10 gap + 36 ClProfessorFilterBar
+    }
+
+    // Calcular el máximo de horarios entre los días disponibles y el alto mínimo del área
+    // visible debajo del encabezado fijo para que al hacer slide entre un día con 5 horarios
+    // y uno con 2 horarios la pantalla jamás se encoja ni dé saltos verticales.
+    int maxSchedulesAcrossDays = sessionOptions.length;
+    if (useDayTabs) {
+      for (final d in upcomingDays) {
+        final cnt = _buildSessionOptions(
+          grupos,
+          selectedDate: d,
+          now: now,
+        ).length;
+        if (cnt > maxSchedulesAcrossDays) {
+          maxSchedulesAcrossDays = cnt;
+        }
+      }
+    }
+    final bottomBarApprox =
+        ClTokens.buttonHeight + mediaQuery.padding.bottom + ClTokens.space8;
+    final minStableScheduleViewportHeight = (mediaQuery.size.height -
+            stickyScheduleHeaderHeight -
+            bottomBarApprox)
+        .clamp(220.0, 900.0);
 
     return Stack(
       children: [
@@ -443,66 +741,65 @@ class _ActivitySubscriptionViewState
           body: Column(
             children: [
               Expanded(
-                child: SingleChildScrollView(
+                child: CustomScrollView(
                   physics: const BouncingScrollPhysics(),
-                  child: ResponsiveContainer(
-                    padding: 0,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // 1. Portada con foto 420 px + botones flotantes (← y ♡) (Hood 3.3 / 3.7)
-                        Stack(
+                  slivers: [
+                    // 1. Portada con foto 420 px + botones flotantes + Tarjeta de metadatos
+                    SliverToBoxAdapter(
+                      child: ResponsiveContainer(
+                        padding: 0,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            ClHeroCover(
-                              height: ClTokens.heroDetailHeight,
-                              image: clCachedImageProvider(
-                                resolvedBanner,
-                                cacheWidth: 900,
-                              ),
-                              eyebrow: eyebrow,
-                              title: cleanTitle,
-                            ),
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: ClDetailTopBar(
-                                title: '',
-                                overPhoto: true,
-                                actions: [
-                                  ClIconButton(
-                                    icon: isFav
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    iconColor: isFav
-                                        ? const Color(0xFFD9385A)
-                                        : null,
-                                    semanticLabel: isFav
-                                        ? 'Quitar de favoritos'
-                                        : 'Guardar en favoritos',
-                                    onPressed: () => ref
-                                        .read(
-                                            favoriteActivityIdsProvider.notifier)
-                                        .toggle(widget.activity.id),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // 2. Contenido que sube 24 px sobre el fundido
-                        Transform.translate(
-                          offset: const Offset(0, -ClTokens.heroOverlapNext),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: ClTokens.marginCompact,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            Stack(
                               children: [
-                                // Tarjeta de metadatos (Dónde, Público, Costo)
-                                ClCard(
+                                ClHeroCover(
+                                  height: ClTokens.heroDetailHeight,
+                                  image: clCachedImageProvider(
+                                    resolvedBanner,
+                                    cacheWidth: 900,
+                                  ),
+                                  eyebrow: eyebrow,
+                                  title: cleanTitle,
+                                ),
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: ClDetailTopBar(
+                                    title: '',
+                                    overPhoto: true,
+                                    actions: [
+                                      ClIconButton(
+                                        icon: isFav
+                                            ? Icons.favorite_rounded
+                                            : Icons.favorite_border_rounded,
+                                        iconColor: isFav
+                                            ? const Color(0xFFD9385A)
+                                            : null,
+                                        semanticLabel: isFav
+                                            ? 'Quitar de favoritos'
+                                            : 'Guardar en favoritos',
+                                        onPressed: () => ref
+                                            .read(favoriteActivityIdsProvider
+                                                .notifier)
+                                            .toggle(widget.activity.id),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+
+                            // Tarjeta de metadatos (sube 24 px sobre el fundido)
+                            Transform.translate(
+                              offset:
+                                  const Offset(0, -ClTokens.heroOverlapNext),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: ClTokens.marginCompact,
+                                ),
+                                child: ClCard(
                                   padding: EdgeInsets.zero,
                                   child: Column(
                                     children: [
@@ -511,12 +808,15 @@ class _ActivitySubscriptionViewState
                                         title: whereTitle,
                                         subtitle: whereSubtitle,
                                       ),
-                                      Divider(
-                                          color: cs.outlineVariant, height: 1),
-                                      ClListItem(
-                                        icon: Icons.groups_outlined,
-                                        title: _audienceLabel(activeGroup),
-                                      ),
+                                      if (hasAgeRestriction) ...[
+                                        Divider(
+                                            color: cs.outlineVariant,
+                                            height: 1),
+                                        ClListItem(
+                                          icon: Icons.groups_outlined,
+                                          title: _audienceLabel(activeGroup),
+                                        ),
+                                      ],
                                       Divider(
                                           color: cs.outlineVariant, height: 1),
                                       ClListItem(
@@ -530,266 +830,325 @@ class _ActivitySubscriptionViewState
                                             : 'Sin costo',
                                         subtitle: widget.activity.tieneCosto
                                             ? (requiresSeat
-                                                ? (widget.activity.planes.length > 1
+                                                ? (widget.activity.planes
+                                                            .length >
+                                                        1
                                                     ? '${widget.activity.planes.map((p) => p.nombre).join(" · ")} · eliges tu $seatWord por sesión'
                                                     : 'Eliges tu $seatWord en el mapa para la sesión')
-                                                : (widget.activity.planes.length > 1
-                                                    ? widget.activity.planes.map((p) => p.nombre).join(' · ')
+                                                : (widget.activity.planes
+                                                            .length >
+                                                        1
+                                                    ? widget.activity.planes
+                                                        .map((p) => p.nombre)
+                                                        .join(' · ')
                                                     : 'Pago en la app, kiosco o recepción'))
                                             : 'Incluida en tu membresía',
                                       ),
                                     ],
                                   ),
                                 ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
 
-                                const SizedBox(height: ClTokens.space7),
-
-                                // Encabezado de sección de horarios / grupos (3.3 / 3.7)
-                                Text(
-                                  useDayTabs && selectedSessionDate != null
-                                      ? ClFormatters.friendlyDate(
-                                              selectedSessionDate)
-                                          .toUpperCase()
-                                      : 'HORARIOS',
-                                  style: context.clType.eyebrow.copyWith(
-                                    color: cl.accent,
-                                  ),
+                    // 2. Encabezado FIJO (Sticky) al hacer scroll por muchos horarios:
+                    //    Incluye "Elige un horario", el selector de días y la tira visible de profesores.
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: ClStickyHeaderDelegate(
+                        extentHeight: stickyScheduleHeaderHeight,
+                        builder: (stickyCtx, isPinned) {
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            decoration: BoxDecoration(
+                              color: isPinned
+                                  ? cs.surface
+                                  : Colors.transparent,
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: isPinned
+                                      ? cs.outlineVariant.withValues(alpha: 0.6)
+                                      : Colors.transparent,
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  widget.activity.tieneCosto || requiresSeat
-                                      ? 'Elige un horario'
-                                      : 'Elige un grupo',
-                                  style: tt.headlineSmall?.copyWith(
-                                    color: cs.onSurface,
-                                  ),
-                                ),
-
-                                // Si hay múltiples grupos (ej. Principiantes / Avanzados), chips para elegir grupo
-                                if (grupos.length > 1) ...[
-                                  const SizedBox(height: ClTokens.space4),
-                                  SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      children: grupos.map((g) {
-                                        final selected =
-                                            g.id == activeGroup?.id;
-                                        return Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: ClTokens.space3,
-                                          ),
-                                          child: ClFilterChip(
-                                            label: ClFormatters.activityName(
-                                              g.nombre,
-                                            ),
-                                            selected: selected,
-                                            onTap: () {
-                                              setState(() {
-                                                _selectedGroupId = g.id;
-                                                final up =
-                                                    _computeUpcomingWeekdays(g);
-                                                if (up.isNotEmpty) {
-                                                  _selectedWeekdayFilter =
-                                                      up.first['weekday'] as int;
-                                                }
-                                                final opts =
-                                                    _buildSessionOptions(
-                                                  g,
-                                                  weekdayFilter:
-                                                      (widget.activity
-                                                                  .tieneCosto ||
-                                                              g.requiereSeleccionLugares) &&
-                                                          up.isNotEmpty
-                                                      ? _selectedWeekdayFilter
-                                                      : null,
-                                                );
-                                                _selectedScheduleKey = opts
-                                                    .where((o) => !o.isFull)
-                                                    .firstOrNull
-                                                    ?.key;
-                                              });
-                                            },
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-                                  ),
-                                ],
-
-                                // Selector de día estilo ClDayPicker cuando aplica por sesión
-                                if (useDayTabs) ...[
-                                  const SizedBox(height: ClTokens.space4),
-                                  ClDayPicker(
-                                    days: upcomingWeekdays
-                                        .map((d) => d['date'] as DateTime)
-                                        .toList(),
-                                    selectedDay: (upcomingWeekdays.firstWhere(
-                                      (d) =>
-                                          d['weekday'] ==
-                                          _selectedWeekdayFilter,
-                                      orElse: () => upcomingWeekdays.first,
-                                    )['date']) as DateTime,
-                                    daysWithClasses: upcomingWeekdays
-                                        .map((d) {
-                                          final dt = d['date'] as DateTime;
-                                          return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
-                                        })
-                                        .toSet(),
-                                    onDaySelected: (picked) {
-                                      setState(() {
-                                        _selectedWeekdayFilter = picked.weekday;
-                                        if (activeGroup != null) {
-                                          final opts = _buildSessionOptions(
-                                            activeGroup,
-                                            weekdayFilter: picked.weekday,
-                                          );
-                                          _selectedScheduleKey = opts
-                                              .where((o) => !o.isFull)
-                                              .firstOrNull
-                                              ?.key;
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ],
-
-                                const SizedBox(height: ClTokens.space4),
-
-                                if (sessionOptions.isEmpty)
-                                  ClCard(
-                                    child: Text(
-                                      'Por el momento no hay horarios disponibles para esta actividad.',
-                                      style: tt.bodyMedium?.copyWith(
-                                        color: cs.onSurfaceVariant,
+                              ),
+                              boxShadow: isPinned
+                                  ? [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.06),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
                                       ),
+                                    ]
+                                  : const [],
+                            ),
+                            child: ResponsiveContainer(
+                              padding: 0,
+                              child: Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                  ClTokens.marginCompact,
+                                  isPinned ? topSafePadding + 6.0 : 4.0,
+                                  ClTokens.marginCompact,
+                                  8.0,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: [
+                                        if (isPinned) ...[
+                                          SizedBox(
+                                            width: 34,
+                                            height: 34,
+                                            child: IconButton(
+                                              padding: EdgeInsets.zero,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              tooltip: 'Regresar',
+                                              icon: Icon(
+                                                Icons.arrow_back_rounded,
+                                                size: 20,
+                                                color: cs.onSurface,
+                                              ),
+                                              onPressed: () =>
+                                                  Navigator.of(context)
+                                                      .maybePop(),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                        ],
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                useDayTabs &&
+                                                        selectedSessionDate !=
+                                                            null
+                                                    ? ClFormatters.friendlyDate(
+                                                            selectedSessionDate)
+                                                        .toUpperCase()
+                                                    : 'HORARIOS',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: context.clType.eyebrow
+                                                    .copyWith(
+                                                  color: cl.accent,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 1),
+                                              Text(
+                                                isPinned
+                                                    ? '$cleanTitle · Horarios'
+                                                    : 'Elige un horario',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: (isPinned
+                                                        ? tt.titleMedium
+                                                        : tt.headlineSmall)
+                                                    ?.copyWith(
+                                                  color: cs.onSurface,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  )
-                                else
-                                  ...sessionOptions.map((opt) {
-                                    final isSelected =
-                                        selectedOption?.key == opt.key &&
-                                            !opt.isFull;
-                                    late ClStatusBadge statusBadge;
-                                    if (opt.isFull) {
-                                      statusBadge = const ClStatusBadge(
-                                        label: 'Lleno',
-                                        variant: ClBadgeVariant.error,
-                                      );
-                                    } else if (opt.tieneCupo &&
-                                        opt.spotsAvailable != null) {
-                                      final n = opt.spotsAvailable!;
-                                      final unitWord = requiresSeat
-                                          ? (n == 1 ? seatWord : '${seatWord}s')
-                                          : (n == 1 ? 'lugar' : 'lugares');
-                                      statusBadge = ClStatusBadge(
-                                        label: n <= 6
-                                            ? '$n $unitWord'
-                                            : 'Con lugares',
-                                        variant: n <= 4
-                                            ? ClBadgeVariant.warning
-                                            : ClBadgeVariant.success,
-                                      );
-                                    } else {
-                                      statusBadge = const ClStatusBadge(
-                                        label: 'Con lugares',
-                                        variant: ClBadgeVariant.success,
+                                    if (useDayTabs && activeDay != null) ...[
+                                      const SizedBox(height: 10),
+                                      ClDayPicker(
+                                        days: upcomingDays,
+                                        selectedDay: activeDay,
+                                        pageProgress: _dayPageProgress,
+                                        daysWithClasses: upcomingDays
+                                            .map(
+                                              (dt) =>
+                                                  '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}',
+                                            )
+                                            .toSet(),
+                                        onDaySelected: (picked) =>
+                                            _selectCalendarDay(picked, grupos),
+                                      ),
+                                    ],
+                                    if (hasMultipleProfessorsOnDay) ...[
+                                      const SizedBox(height: 10),
+                                      ClProfessorFilterBar(
+                                        professorCounts: professorCountsForDay,
+                                        selectedProfessor:
+                                            effectiveProfessorFilter,
+                                        totalSchedulesCount:
+                                            allDayOptions.length,
+                                        onSelected: (pickedProf) {
+                                          setState(() {
+                                            _selectedProfessorFilter =
+                                                pickedProf;
+                                            final nextVisible =
+                                                pickedProf == null
+                                                    ? allDayOptions
+                                                    : allDayOptions
+                                                        .where((o) =>
+                                                            o.professorName ==
+                                                            pickedProf)
+                                                        .toList();
+                                            _selectedScheduleKey = nextVisible
+                                                .where((o) => o.isSelectable)
+                                                .firstOrNull
+                                                ?.key;
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+
+                    // 3. Lista / Carrusel tipo Instagram de horarios del día
+                    SliverToBoxAdapter(
+                      child: ResponsiveContainer(
+                        padding: 0,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            ClTokens.marginCompact,
+                            ClTokens.space3,
+                            ClTokens.marginCompact,
+                            ClTokens.space6,
+                          ),
+                          child: (useDayTabs && activeDay != null)
+                              ? ClExpandableDayPageView(
+                                  days: upcomingDays,
+                                  selectedDay: activeDay,
+                                  pageProgressNotifier: _dayPageProgress,
+                                  minViewportHeight:
+                                      minStableScheduleViewportHeight,
+                                  initialEstimatedHeight:
+                                      (maxSchedulesAcrossDays.clamp(1, 20) *
+                                              92.0) +
+                                          8.0,
+                                  onDayChanged: (picked) =>
+                                      _selectCalendarDay(picked, grupos),
+                                  dayBuilder: (pageCtx, pageDay, _) {
+                                    final isCurrentActiveDay =
+                                        _isSameCalendarDay(
+                                            pageDay, activeDay!);
+                                    final pageAllOpts = isCurrentActiveDay
+                                        ? allDayOptions
+                                        : _buildSessionOptions(
+                                            grupos,
+                                            selectedDate: pageDay,
+                                            now: now,
+                                          );
+                                    final pageProfCounts = <String, int>{};
+                                    for (final o in pageAllOpts) {
+                                      final p = o.professorName;
+                                      if (p != null && p.isNotEmpty) {
+                                        pageProfCounts[p] =
+                                            (pageProfCounts[p] ?? 0) + 1;
+                                      }
+                                    }
+                                    final pageEffProf = (pageProfCounts
+                                                    .length >
+                                                1 &&
+                                            _selectedProfessorFilter != null &&
+                                            pageProfCounts.containsKey(
+                                                _selectedProfessorFilter))
+                                        ? _selectedProfessorFilter
+                                        : null;
+                                    final pageOpts = pageEffProf != null
+                                        ? pageAllOpts
+                                            .where((o) =>
+                                                o.professorName == pageEffProf)
+                                            .toList()
+                                        : pageAllOpts;
+
+                                    if (pageOpts.isEmpty) {
+                                      return ClCard(
+                                        child: Text(
+                                          'Por el momento no hay horarios disponibles en este día.',
+                                          style: tt.bodyMedium?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
                                       );
                                     }
 
-                                    return Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: ClTokens.space3,
-                                      ),
-                                      child: AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 150),
-                                        decoration: BoxDecoration(
-                                          color: cs.surfaceContainerLow,
-                                          borderRadius: BorderRadius.circular(
-                                            ClTokens.radiusLargeIncreased,
-                                          ),
-                                          border: Border.all(
-                                            color: isSelected
-                                                ? cs.primary
-                                                : cs.outlineVariant,
-                                            width: isSelected ? 2 : 1,
-                                          ),
-                                          boxShadow: ClTokens.elevationLevel1(
-                                            Theme.of(context).brightness ==
-                                                Brightness.dark,
-                                          ),
-                                        ),
-                                        child: Material(
-                                          color: Colors.transparent,
-                                          child: InkWell(
-                                            borderRadius: BorderRadius.circular(
-                                              ClTokens.radiusLargeIncreased,
-                                            ),
-                                            onTap: opt.isFull
-                                                ? null
-                                                : () => setState(() =>
-                                                    _selectedScheduleKey =
-                                                        opt.key),
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(
-                                                ClTokens.space5,
-                                              ),
-                                              child: Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          opt.title,
-                                                          style: tt.titleSmall
-                                                              ?.copyWith(
-                                                            color: opt.isFull
-                                                                ? cs.onSurface
-                                                                    .withValues(
-                                                                        alpha:
-                                                                            0.45)
-                                                                : cs.onSurface,
-                                                          ),
-                                                        ),
-                                                        if (opt.subtitle
-                                                            .isNotEmpty) ...[
-                                                          const SizedBox(
-                                                              height: 2),
-                                                          Text(
-                                                            opt.subtitle,
-                                                            style: tt.bodySmall
-                                                                ?.copyWith(
-                                                              color: cs
-                                                                  .onSurfaceVariant,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  const SizedBox(
-                                                      width: ClTokens.space3),
-                                                  statusBadge,
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  }),
+                                    final pageSelectedOpt = isCurrentActiveDay
+                                        ? selectedOption
+                                        : pageOpts
+                                            .where((o) => o.isSelectable)
+                                            .firstOrNull;
 
-                                const SizedBox(height: ClTokens.space6),
-                              ],
-                            ),
-                          ),
+                                    return Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: pageOpts
+                                          .map(
+                                            (opt) => _buildSessionOptionCard(
+                                              pageCtx,
+                                              opt: opt,
+                                              isSelected:
+                                                  pageSelectedOpt?.key ==
+                                                          opt.key &&
+                                                      opt.isSelectable,
+                                              seatWord: seatWord,
+                                              onTap: () => setState(() {
+                                                _selectedDate = pageDay;
+                                                _selectedScheduleKey = opt.key;
+                                              }),
+                                            ),
+                                          )
+                                          .toList(),
+                                    );
+                                  },
+                                )
+                              : (sessionOptions.isEmpty
+                                  ? ClCard(
+                                      child: Text(
+                                        'Por el momento no hay horarios disponibles para esta actividad.',
+                                        style: tt.bodyMedium?.copyWith(
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    )
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: sessionOptions
+                                          .map(
+                                            (opt) => _buildSessionOptionCard(
+                                              context,
+                                              opt: opt,
+                                              isSelected:
+                                                  selectedOption?.key ==
+                                                          opt.key &&
+                                                      opt.isSelectable,
+                                              seatWord: seatWord,
+                                              onTap: () => setState(() =>
+                                                  _selectedScheduleKey =
+                                                      opt.key),
+                                            ),
+                                          )
+                                          .toList(),
+                                    )),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
 
@@ -819,14 +1178,13 @@ class _ActivitySubscriptionViewState
                         height: ClTokens.buttonHeight,
                         child: FilledButton(
                           onPressed: selectedOption != null &&
-                                  !selectedOption.isFull &&
-                                  activeGroup != null
+                                  selectedOption.isSelectable
                               ? () {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => _ActivityEnrollmentWizard(
                                         activity: widget.activity,
-                                        group: activeGroup!,
+                                        group: selectedOption.grupo,
                                         session: selectedOption,
                                         sessionDate: selectedSessionDate,
                                       ),
@@ -837,7 +1195,8 @@ class _ActivitySubscriptionViewState
                           child: Text(primaryCtaLabel),
                         ),
                       ),
-                      if (selectedOption == null || selectedOption.isFull) ...[
+                      if (selectedOption == null ||
+                          !selectedOption.isSelectable) ...[
                         const SizedBox(height: ClTokens.space2),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -849,7 +1208,10 @@ class _ActivitySubscriptionViewState
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'Elige un horario con lugares disponibles',
+                              sessionOptions.isNotEmpty &&
+                                      sessionOptions.every((o) => o.isPast)
+                                  ? 'Los horarios de hoy ya terminaron · elige otro día'
+                                  : 'Elige un horario disponible',
                               style: tt.bodySmall?.copyWith(
                                 color: cs.onSurfaceVariant,
                               ),
@@ -875,11 +1237,16 @@ class _SessionOption {
   final ActivityTeamModel equipo;
   final ActivityScheduleModel? horario;
   final String title;
+  final String startHm;
   final String subtitle;
+  final String? professorName;
   final int? spotsAvailable;
   final bool tieneCupo;
   final bool isFull;
+  final bool isPast;
   final List<int> weekdays;
+
+  bool get isSelectable => !isFull && !isPast;
 
   const _SessionOption({
     required this.key,
@@ -887,10 +1254,13 @@ class _SessionOption {
     required this.equipo,
     required this.horario,
     required this.title,
+    required this.startHm,
     required this.subtitle,
+    this.professorName,
     required this.spotsAvailable,
     required this.tieneCupo,
     required this.isFull,
+    this.isPast = false,
     required this.weekdays,
   });
 }
@@ -1017,10 +1387,45 @@ class _ActivityEnrollmentWizardState
     return cards.first;
   }
 
+  ActivityAreaPlanoModel? _resolveEffectiveWizardPlano() {
+    final h = widget.session.horario;
+    if (h?.plano != null && h!.plano!.posiciones.isNotEmpty) {
+      return h.plano;
+    }
+    for (final eq in widget.group.equipos) {
+      for (final sib in eq.horarios) {
+        if (sib.plano != null && sib.plano!.posiciones.isNotEmpty) {
+          return sib.plano;
+        }
+      }
+    }
+    ActivityAreaPlanoModel? singleActPlano;
+    int? singleActAreaId;
+    bool multipleDistinctPlans = false;
+    for (final g in widget.activity.grupos) {
+      for (final eq in g.equipos) {
+        for (final sib in eq.horarios) {
+          if (sib.plano != null && sib.plano!.posiciones.isNotEmpty) {
+            if (singleActPlano == null) {
+              singleActPlano = sib.plano;
+              singleActAreaId = sib.areaId;
+            } else if (sib.areaId != null &&
+                singleActAreaId != null &&
+                sib.areaId != singleActAreaId) {
+              multipleDistinctPlans = true;
+            }
+          }
+        }
+      }
+    }
+    return multipleDistinctPlans ? null : singleActPlano;
+  }
+
   @override
   void initState() {
     super.initState();
-    final needsSeat = widget.group.requiereSeleccionLugares;
+    final needsSeat = widget.group.requiereSeleccionLugares ||
+        _resolveEffectiveWizardPlano() != null;
     final hasCost = widget.activity.tieneCosto &&
         ((widget.activity.monto ?? 0) > 0 || widget.activity.planes.isNotEmpty);
     final hasMultiplePlans = hasCost && widget.activity.planes.length > 1;
@@ -1087,10 +1492,14 @@ class _ActivityEnrollmentWizardState
     }
   }
 
+  void _resetPendingCheckoutDraft() {
+    _pendingEnrollmentData = null;
+  }
+
   void _toggleBeneficiarySelection(_BeneficiaryEntry m) {
     if (!_isEligibleMember(m)) return;
     setState(() {
-      _pendingEnrollmentData = null;
+      _resetPendingCheckoutDraft();
       if (_selectedBeneficiaryIds.contains(m.id)) {
         if (_selectedBeneficiaryIds.length > 1) {
           _selectedBeneficiaryIds.remove(m.id);
@@ -1111,7 +1520,7 @@ class _ActivityEnrollmentWizardState
 
   void _toggleSeatSelection(String label, int requiredCount) {
     setState(() {
-      _pendingEnrollmentData = null;
+      _resetPendingCheckoutDraft();
       if (_selectedLugares.contains(label)) {
         _selectedLugares.remove(label);
       } else {
@@ -1204,6 +1613,66 @@ class _ActivityEnrollmentWizardState
         .toList();
   }
 
+  bool get _hasMultiPassPlans => widget.activity.planes
+      .any((pl) => pl.numClases != null && pl.numClases! >= 1);
+
+  static (String, String)? _parseAgendaRangeHm(String? rangeStr) {
+    if (rangeStr == null || rangeStr.isEmpty) return null;
+    final m = RegExp(r'(\d{2}:\d{2}).*?(\d{2}:\d{2})').firstMatch(rangeStr);
+    if (m == null) return null;
+    return (m.group(1)!, m.group(2)!);
+  }
+
+  /// Revisa si el integrante `b` ya tiene OTRA actividad/horario empalmado en el MISMO club
+  /// en la fecha seleccionada (permite empalme si es en otro club diferente, ej. Hermes vs Glaciar,
+  /// y permite recomprar otro paquete de pases encadenado en este mismo horario).
+  String? _sameClubScheduleOverlapReason(_BeneficiaryEntry b) {
+    final h = widget.session.horario;
+    final targetDate = widget.sessionDate;
+    if (h == null || targetDate == null) return null;
+
+    final startHm = h.horaInicio.length >= 5
+        ? h.horaInicio.substring(0, 5)
+        : h.horaInicio;
+    final endHm =
+        h.horaFin.length >= 5 ? h.horaFin.substring(0, 5) : h.horaFin;
+    if (startHm.length < 5 || endHm.length < 5) return null;
+
+    final targetDateStr = _ActivitySubscriptionViewState._ymd(targetDate);
+    final agendaItems = ref.watch(familyAgendaProvider).valueOrNull ?? const [];
+    final socioIdStr = b.id.toString();
+
+    for (final ag in agendaItems) {
+      if (ag.isMatch || ag.tipo != 'clase') continue;
+      if (ag.socioId.isNotEmpty && ag.socioId != socioIdStr) continue;
+      // Si es otro club diferente (ej. Hermes vs Glaciar), sí se permite
+      if (ag.clubId != null && ag.clubId != widget.activity.clubId) continue;
+
+      final agDate = ag.fechaSesion != null && ag.fechaSesion!.length >= 10
+          ? ag.fechaSesion!.substring(0, 10)
+          : _ActivitySubscriptionViewState._ymd(
+              DateTime.fromMillisecondsSinceEpoch(ag.timestamp * 1000),
+            );
+      if (agDate != targetDateStr) continue;
+
+      // Si es exactamente este mismo horario y la actividad maneja paquetes de pases,
+      // el backend encadenará el nuevo paquete a partir de su siguiente semana libre.
+      if (ag.horarioId == h.id && _hasMultiPassPlans) {
+        continue;
+      }
+
+      final parsed = _parseAgendaRangeHm(ag.timeRange);
+      if (parsed == null) continue;
+      final (exStart, exEnd) = parsed;
+      if (startHm.compareTo(exEnd) < 0 && endHm.compareTo(exStart) > 0) {
+        final cleanTitle =
+            ClFormatters.activityName(ag.title.split('·').first.trim());
+        return 'Ya tiene $cleanTitle ($exStart a $exEnd) en este mismo club';
+      }
+    }
+    return null;
+  }
+
   String? _ineligibilityReason(_BeneficiaryEntry b) {
     final minA = widget.group.edadMin;
     final maxA = widget.group.edadMax;
@@ -1217,7 +1686,11 @@ class _ActivityEnrollmentWizardState
         !b.clubAccess.contains(widget.activity.clubId)) {
       return 'Sin acceso a esta unidad en su membresía';
     }
-    if (b.entityId != 0) {
+    final overlapReason = _sameClubScheduleOverlapReason(b);
+    if (overlapReason != null) {
+      return overlapReason;
+    }
+    if (b.entityId != 0 && !_hasMultiPassPlans) {
       final h = widget.session.horario;
       if (h != null && h.alumnosInscritos.contains(b.entityId)) {
         return 'Ya tiene un lugar inscrito en este horario';
@@ -1234,24 +1707,35 @@ class _ActivityEnrollmentWizardState
   List<Map<String, dynamic>> get _packages {
     if (widget.activity.planes.isNotEmpty) {
       return widget.activity.planes.map((pl) {
-        final metaParts = <String>[
-          if (pl.descripcion != null && pl.descripcion!.trim().isNotEmpty)
-            pl.descripcion!.trim(),
-          if ((pl.descripcion == null || pl.descripcion!.trim().isEmpty) &&
-              pl.numClases != null &&
-              pl.numClases! > 0)
-            '${pl.numClases} ${pl.numClases == 1 ? "clase" : "clases"}',
-          if ((pl.descripcion == null || pl.descripcion!.trim().isEmpty) &&
-              pl.vigenciaDias != null &&
-              pl.vigenciaDias! > 0)
-            'vigencia ${pl.vigenciaDias} días',
+        final int? nClases = pl.numClases;
+        final int? vigDias = pl.vigenciaDias;
+        final autoMeta = <String>[
+          if (nClases != null && nClases > 0)
+            nClases == 1
+                ? '1 sesión reservada'
+                : '$nClases sesiones semanales en este horario',
+          if (vigDias != null && vigDias > 0)
+            'vigencia $vigDias días (puedes cambiar día, hora o $_seatWord)',
         ];
+        final customDesc = pl.descripcion?.trim();
+        final subtitleText = <String>[
+          if (customDesc != null && customDesc.isNotEmpty) customDesc,
+          if (customDesc == null || customDesc.isEmpty) ...autoMeta,
+          if (customDesc != null &&
+              customDesc.isNotEmpty &&
+              vigDias != null &&
+              vigDias > 0 &&
+              !customDesc.toLowerCase().contains('vigencia') &&
+              !customDesc.toLowerCase().contains('días'))
+            'Vigencia $vigDias días · horario cambiable',
+        ].join(' · ');
         return <String, dynamic>{
           'id': pl.id,
-          'vigencia_dias': pl.vigenciaDias,
+          'num_clases': nClases,
+          'vigencia_dias': vigDias,
           'title': pl.nombre,
-          'subtitle': metaParts.isNotEmpty
-              ? metaParts.join(' · ')
+          'subtitle': subtitleText.isNotEmpty
+              ? subtitleText
               : 'Plan configurado de la actividad',
           'total': pl.monto,
           'summary': pl.nombre.toLowerCase(),
@@ -1291,12 +1775,15 @@ class _ActivityEnrollmentWizardState
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             final cs = Theme.of(ctx).colorScheme;
             final tt = Theme.of(ctx).textTheme;
-            return Container(
+            return ClSwipeDownDismissible(
+              child: Container(
               padding: const EdgeInsets.fromLTRB(
                 ClTokens.space7,
                 ClTokens.space4,
@@ -1395,6 +1882,7 @@ class _ActivityEnrollmentWizardState
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },
@@ -1639,6 +2127,7 @@ class _ActivityEnrollmentWizardState
       final peopleCount = beneficiaries.length;
       final selectedPkg = _packages[_selectedPackageIdx];
       final selectedPlanId = selectedPkg['id'] as int?;
+      final selectedNumClases = selectedPkg['num_clases'] as int?;
       final selectedVigenciaDias = selectedPkg['vigencia_dias'] as int?;
       final pkgBaseTotal = (selectedPkg['total'] as num).toDouble();
       final pkgTotal = pkgBaseTotal * peopleCount;
@@ -1672,7 +2161,8 @@ class _ActivityEnrollmentWizardState
                   ? 'titular_request'
                   : 'card'));
 
-      // Si ya se había creado la inscripción en un intento previo donde solo falló el cargo bancario, reutilizarla
+      // No crear ni apartar orden de venta hasta el instante en que el socio confirma "Pagar" o "Apartar".
+      // Si en un intento previo de este mismo formulario falló únicamente el banco (ej. CVV equivocado), reutilizar la sesión abierta.
       Map<String, dynamic>? responseData = _pendingEnrollmentData;
       if (responseData == null) {
         responseData =
@@ -1685,10 +2175,12 @@ class _ActivityEnrollmentWizardState
                   inscritos: inscritosPayload,
                   fechaSesion: fechaSesionIso,
                   planId: hasCost ? selectedPlanId : null,
+                  numClases: hasCost ? selectedNumClases : null,
                   vigenciaDias: hasCost ? selectedVigenciaDias : null,
                   montoTotal: hasCost ? pkgTotal : null,
                   resumenPaquete: hasCost ? pkgSummary : null,
                   paymentMode: paymentMode,
+                  refreshCatalog: !wantsDirectKarloPay,
                 );
         _pendingEnrollmentData = responseData;
       }
@@ -1797,7 +2289,8 @@ class _ActivityEnrollmentWizardState
             'No se recibió confirmación bancaria del pago. Verifica los datos de tu tarjeta e intenta nuevamente.',
           );
         }
-        await ref.read(activitiesProvider.notifier).fetchActivities();
+        // Actualizar el catálogo en segundo plano sin bloquear la pantalla de confirmación bancaria
+        unawaited(ref.read(activitiesProvider.notifier).fetchActivities());
       }
 
       ref.invalidate(familyAgendaProvider);
@@ -2125,7 +2618,16 @@ class _ActivityEnrollmentWizardState
                 requiredSeats;
         final pkgTotal = pkgTotalNum.toStringAsFixed(0);
         final canPayHere = _canPayDirectly();
-        if (_enrollmentError != null) {
+        final walletForCta = ref.watch(karloPayWalletProvider);
+        final cardsAsyncForCta = ref.watch(karloPayCardsProvider);
+        final isCardFlow = hasCost &&
+            canPayHere &&
+            _paymentMethod != 'kiosk' &&
+            _paymentMethod != 'titular_request';
+        final needsWalletVerification =
+            isCardFlow && !walletForCta.isSessionValid;
+
+        if (_enrollmentError != null && !needsWalletVerification) {
           ctaLabel = 'Intentar de nuevo';
         } else if (hasCost) {
           if (_paymentMethod == 'kiosk') {
@@ -2135,6 +2637,10 @@ class _ActivityEnrollmentWizardState
           } else if (_paymentMethod == 'titular_request' || !canPayHere) {
             final titularFirst = titularName.split(' ').first;
             ctaLabel = 'Enviar solicitud a $titularFirst';
+          } else if (needsWalletVerification) {
+            ctaLabel = 'Verifica tu celular para continuar';
+          } else if (cardsAsyncForCta.isLoading) {
+            ctaLabel = 'Consultando tarjetas...';
           } else {
             ctaLabel = 'Pagar \$$pkgTotal';
           }
@@ -2143,7 +2649,10 @@ class _ActivityEnrollmentWizardState
               ? 'Confirmar $selectedCount inscripciones'
               : 'Confirmar inscripción';
         }
-        ctaEnabled = selectedCount > 0 && !_isSubmitting;
+        ctaEnabled = selectedCount > 0 &&
+            !_isSubmitting &&
+            !needsWalletVerification &&
+            !(isCardFlow && cardsAsyncForCta.isLoading);
         onCtaTap = ctaEnabled
             ? () {
                 if (hasCost &&
@@ -2378,9 +2887,26 @@ class _ActivityEnrollmentWizardState
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final h = widget.session.horario;
-    final plano = h?.plano;
-    final ocupados = h?.lugaresOcupados ?? widget.session.equipo.lugaresOcupados;
-    final cupoMax = h?.cupoMaximo ?? widget.group.cupoDisponible ?? 10;
+    final plano = _resolveEffectiveWizardPlano();
+    final ocupados = h != null
+        ? _ActivitySubscriptionViewState._occupiedSeatsForDate(
+            h,
+            widget.sessionDate,
+          )
+        : widget.session.equipo.lugaresOcupados;
+    final planoActiveSeats = plano != null
+        ? plano.posiciones
+            .where((p) => p.isActive && p.tipo == 'lugar')
+            .length
+        : 0;
+    final cupoMax = (h?.cupoMaximo != null && h!.cupoMaximo! > 0)
+        ? h.cupoMaximo!
+        : (planoActiveSeats > 0
+            ? planoActiveSeats
+            : ((widget.group.cupoDisponible != null &&
+                    widget.group.cupoDisponible! > 0)
+                ? widget.group.cupoDisponible!
+                : 10));
     final requiredCount = selectedMembers.isNotEmpty ? selectedMembers.length : 1;
 
     return Column(
@@ -2502,58 +3028,81 @@ class _ActivityEnrollmentWizardState
     List<String> ocupados,
     int requiredCount,
   ) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Column(
-        children: List.generate(plano.filas, (filaIdx) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(plano.columnas, (colIdx) {
-                if (colIdx == 0) {
-                  final hasSeatsCol0 = plano.posiciones.any(
-                    (p) =>
-                        p.columnaIndex == 0 &&
-                        p.tipo != 'instructor' &&
-                        p.tipo != 'vacio' &&
-                        p.isActive,
-                  );
-                  if (!hasSeatsCol0) return const SizedBox.shrink();
-                }
+    final hasSeatsCol0 = plano.posiciones.any(
+      (p) =>
+          p.columnaIndex == 0 &&
+          p.tipo != 'instructor' &&
+          p.tipo != 'vacio' &&
+          p.isActive,
+    );
+    final visibleCols = List<int>.generate(plano.columnas, (c) => c)
+        .where((c) => c != 0 || hasSeatsCol0)
+        .toList();
+    if (visibleCols.isEmpty) return const SizedBox.shrink();
 
-                final pos = plano.posiciones
-                    .where((p) =>
-                        p.filaIndex == filaIdx && p.columnaIndex == colIdx)
-                    .firstOrNull;
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final colCount = visibleCols.length;
+        const gap = 8.0;
+        final totalGaps = gap * (colCount - 1);
+        final availableWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 300.0;
+        final cellWidth =
+            ((availableWidth - totalGaps) / colCount).clamp(38.0, 56.0);
+        final cellHeight = (cellWidth * 1.24).clamp(52.0, 68.0);
 
-                if (pos == null ||
-                    !pos.isActive ||
-                    pos.tipo == 'vacio' ||
-                    pos.tipo == 'instructor') {
-                  return const SizedBox(width: 56, height: 68);
-                }
+        return Column(
+          children: List.generate(plano.filas, (filaIdx) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: filaIdx == plano.filas - 1 ? 0 : 10,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (int idx = 0; idx < visibleCols.length; idx++) ...[
+                    if (idx > 0) const SizedBox(width: gap),
+                    Builder(
+                      builder: (_) {
+                        final colIdx = visibleCols[idx];
+                        final pos = plano.posiciones
+                            .where((p) =>
+                                p.filaIndex == filaIdx &&
+                                p.columnaIndex == colIdx)
+                            .firstOrNull;
 
-                final label = pos.etiqueta;
-                final occupied = ocupados.contains(label);
-                final selected = _selectedLugares.contains(label);
+                        if (pos == null ||
+                            !pos.isActive ||
+                            pos.tipo == 'vacio' ||
+                            pos.tipo == 'instructor') {
+                          return SizedBox(width: cellWidth, height: cellHeight);
+                        }
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: _SeatPillCell(
-                    label: label,
-                    isOccupied: occupied,
-                    isSelected: selected,
-                    onTap: occupied
-                        ? null
-                        : () => _toggleSeatSelection(label, requiredCount),
-                  ),
-                );
-              }),
-            ),
-          );
-        }),
-      ),
+                        final label = pos.etiqueta;
+                        final occupied = ocupados.contains(label);
+                        final selected = _selectedLugares.contains(label);
+
+                        return _SeatPillCell(
+                          label: label,
+                          width: cellWidth,
+                          height: cellHeight,
+                          isOccupied: occupied,
+                          isSelected: selected,
+                          onTap: occupied
+                              ? null
+                              : () =>
+                                  _toggleSeatSelection(label, requiredCount),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 
@@ -2794,7 +3343,10 @@ class _ActivityEnrollmentWizardState
                           )
                         : null,
                     child: InkWell(
-                      onTap: () => setState(() => _selectedPackageIdx = i),
+                      onTap: () => setState(() {
+                        _resetPendingCheckoutDraft();
+                        _selectedPackageIdx = i;
+                      }),
                       borderRadius: BorderRadius.circular(
                         ClTokens.radiusLargeIncreased,
                       ),
@@ -2942,6 +3494,19 @@ class _ActivityEnrollmentWizardState
                               ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
+                      if ((pkg['vigencia_dias'] as int?) != null &&
+                          (pkg['vigencia_dias'] as int) > 0) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          (pkg['num_clases'] as int? ?? 1) > 1
+                              ? 'Reserva ${pkg['num_clases']} sesiones en este horario · puedes cambiar día, hora o $_seatWord dentro de ${pkg['vigencia_dias']} días'
+                              : 'Vigencia de ${pkg['vigencia_dias']} días · puedes cambiar día, hora o $_seatWord desde Mis clases',
+                          style: tt.bodySmall?.copyWith(
+                            color: cl.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2995,7 +3560,7 @@ class _ActivityEnrollmentWizardState
                     trailingIcon: Icons.storefront_outlined,
                     isBottom: true,
                     onTap: () => setState(() {
-                      _pendingEnrollmentData = null;
+                      _resetPendingCheckoutDraft();
                       _paymentMethod = 'kiosk';
                     }),
                   ),
@@ -3020,7 +3585,7 @@ class _ActivityEnrollmentWizardState
                           ref.read(karloPayCardsProvider).valueOrNull ??
                               const [];
                       setState(() {
-                        _pendingEnrollmentData = null;
+                        _resetPendingCheckoutDraft();
                         _paymentMethod =
                             (wallet.isSessionValid && cards.isNotEmpty)
                                 ? 'card_saved'
@@ -3038,7 +3603,7 @@ class _ActivityEnrollmentWizardState
                     trailingIcon: Icons.storefront_outlined,
                     isBottom: true,
                     onTap: () => setState(() {
-                      _pendingEnrollmentData = null;
+                      _resetPendingCheckoutDraft();
                       _paymentMethod = 'kiosk';
                     }),
                   ),
@@ -3131,10 +3696,15 @@ class _ActivityEnrollmentWizardState
     final savedCardsAsync = ref.watch(karloPayCardsProvider);
     final savedCards = savedCardsAsync.valueOrNull ?? const <KarloPaySavedCard>[];
     final activeSavedCard = _resolveActiveSavedCard(savedCards);
-    final hasUnlockedCards = walletState.isSessionValid && savedCards.isNotEmpty;
-    // Siempre mostrar el formulario de tarjeta (PAN, titular, MM/AA, CVV) cuando aún no se han desbloqueado tarjetas guardadas o cuando el socio eligió usar/guardar otra tarjeta
-    final isUsingNewCard =
-        !hasUnlockedCards || _paymentMethod == 'card_new';
+    final isVerified = walletState.isSessionValid;
+    final hasUnlockedCards =
+        isVerified && !savedCardsAsync.isLoading && savedCards.isNotEmpty;
+    // Solo mostrar el formulario de NUEVA TARJETA después de haber verificado el número
+    // en Karlo Pay: automáticamente si no tiene tarjetas guardadas, o si teniendo tarjetas
+    // el socio tocó explícitamente "Usar o guardar otra tarjeta".
+    final isUsingNewCard = isVerified &&
+        !savedCardsAsync.isLoading &&
+        (savedCards.isEmpty || _paymentMethod == 'card_new');
 
     if (!_walletPhoneSyncedFromProfile &&
         _walletPhoneCtrl.text.isEmpty &&
@@ -3268,8 +3838,8 @@ class _ActivityEnrollmentWizardState
                   const SizedBox(height: ClTokens.space2),
                   Text(
                     walletState.hasCardsOnPhone == true
-                        ? 'Encontramos tarjetas guardadas asociadas a este celular.'
-                        : 'Aún no hay tarjetas guardadas con este celular (puedes pagar con tarjeta nueva abajo).',
+                        ? 'Encontramos tarjetas guardadas en este celular. Verifica tu código para listarlas.'
+                        : 'Aún no hay tarjetas registradas en este celular. Verifica tu código para agregar tu tarjeta.',
                     style: tt.bodySmall?.copyWith(
                       color: walletState.hasCardsOnPhone == true
                           ? cl.accent
@@ -3343,16 +3913,16 @@ class _ActivityEnrollmentWizardState
                                           .read(karloPayCardsProvider)
                                           .valueOrNull ??
                                       const [];
-                                  final hasDraftNewCard = _cardNumberCtrl.text
-                                          .replaceAll(RegExp(r'\D'), '')
-                                          .isNotEmpty ||
-                                      _saveNewCardForFuture;
                                   setState(() {
-                                    if (hasDraftNewCard || loaded.isEmpty) {
+                                    if (loaded.isEmpty) {
+                                      // No tiene tarjetas listadas: abrir formulario para capturar y guardar una nueva
                                       _paymentMethod = 'card_new';
                                       _saveNewCardForFuture = true;
                                     } else {
+                                      // Sí tiene tarjetas guardadas: listarlas y preseleccionar su tarjeta
                                       _paymentMethod = 'card_saved';
+                                      _selectedSavedCardId =
+                                          _resolveActiveSavedCard(loaded)?.id;
                                     }
                                     _enrollmentError = null;
                                   });
@@ -3752,12 +4322,16 @@ class _SeatPillCell extends StatelessWidget {
   final bool isOccupied;
   final bool isSelected;
   final VoidCallback? onTap;
+  final double width;
+  final double height;
 
   const _SeatPillCell({
     required this.label,
     required this.isOccupied,
     required this.isSelected,
     this.onTap,
+    this.width = 52,
+    this.height = 68,
   });
 
   @override
@@ -3783,8 +4357,8 @@ class _SeatPillCell extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(ClTokens.radiusMedium),
           child: Container(
-            width: 52,
-            height: 68,
+            width: width,
+            height: height,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(ClTokens.radiusMedium),
               border: isOccupied
@@ -4261,6 +4835,8 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
     final paid = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return StatefulBuilder(
@@ -4272,7 +4848,8 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
                 ? savedCards.where((c) => c.id == selectedCardId).firstOrNull
                 : null;
 
-            return Container(
+            return ClSwipeDownDismissible(
+              child: Container(
               padding: EdgeInsets.fromLTRB(
                 ClTokens.space6,
                 ClTokens.space4,
@@ -4703,6 +5280,7 @@ class _HeldSpotKioskScreenState extends ConsumerState<_HeldSpotKioskScreen> {
                     ],
                   ),
                 ),
+              ),
               ),
             );
           },

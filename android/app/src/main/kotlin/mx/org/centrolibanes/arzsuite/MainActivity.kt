@@ -11,6 +11,7 @@ import com.karlopay.sdk.payments.domain.PaymentResult
 import com.karlopay.sdk.payments.domain.PaymentStatus
 import com.karlopay.sdk.payments.domain.ThreeDSecureData
 import com.karlopay.sdk.shared.config.KarloPayEnvironment
+import com.karlopay.sdk.shared.config.KarloPaySdkConfig
 import com.karlopay.sdk.shared.error.KarloPayError
 import com.karlopay.sdk.wallet.domain.OtpPurpose
 import com.karlopay.sdk.wallet.domain.SavedCard
@@ -48,7 +49,13 @@ class MainActivity : FlutterFragmentActivity() {
                         } else {
                             KarloPayEnvironment.SANDBOX
                         }
-                        KarloPaySdk.initialize(env)
+                        KarloPaySdk.initialize(
+                            KarloPaySdkConfig(
+                                environment = env,
+                                connectTimeoutMillis = 25_000L,
+                                requestTimeoutMillis = 65_000L,
+                            ),
+                        )
                         result.success(mapOf("initialized" to true, "environment" to envStr))
                     }
 

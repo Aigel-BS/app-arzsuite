@@ -20,8 +20,12 @@ import 'package:app_arzsuite/features/profile/views/health_view.dart';
 import 'package:app_arzsuite/features/activities/providers/family_agenda_provider.dart';
 import 'package:app_arzsuite/features/activities/models/family_agenda_item.dart';
 import 'package:app_arzsuite/features/activities/views/activities_dashboard_view.dart';
+import 'package:app_arzsuite/features/activities/views/activity_reschedule_session_view.dart';
+import 'package:app_arzsuite/features/clinics/widgets/clinic_qr_pass_sheet.dart';
 import 'package:app_arzsuite/features/events/providers/events_provider.dart';
 import 'package:app_arzsuite/features/events/widgets/events_carousel.dart';
+import 'package:app_arzsuite/features/notifications/models/socio_notification_model.dart';
+import 'package:app_arzsuite/features/notifications/providers/socio_notifications_provider.dart';
 
 /// Recorrido 02 · Inicio (Pantallas 2.1 Primera vez, 2.2 Con clases, 2.3 Carnet digital, 2.4 Avisos)
 /// + Recorrido 04 · Mis clases y detalle con hoja de confirmación (4.1 a 4.4).
@@ -79,7 +83,8 @@ class HomeView extends ConsumerWidget {
     );
   }
 
-  void _openAvisos(BuildContext context) {
+  void _openAvisos(BuildContext context, WidgetRef ref) {
+    ref.read(socioNotificationsProvider.notifier).fetchNotifications(silent: true);
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const _AvisosScreen()),
     );
@@ -104,6 +109,7 @@ class HomeView extends ConsumerWidget {
     final agendaAsync = ref.watch(familyAgendaProvider);
     final healthAsync = ref.watch(healthProvider);
     final eventsAsync = ref.watch(institutionalEventsProvider);
+    final notificationsState = ref.watch(socioNotificationsProvider);
 
     String firstName = 'Socio';
     final rawName = profileAsync.valueOrNull?.fullname ?? currentMember?.firstName ?? '';
@@ -151,7 +157,7 @@ class HomeView extends ConsumerWidget {
                           : null,
                       greeting: greetingLine,
                       eyebrow:
-                          'TU PRÓXIMA CLASE · ${ClFormatters.friendlyDate(DateTime.fromMillisecondsSinceEpoch(nextClass.timestamp * 1000)).toUpperCase()} ${_extractStartTime(nextClass.timeBlock)}',
+                          '${nextClass.isClinic ? "TU PRÓXIMA CLÍNICA" : "TU PRÓXIMA CLASE"} · ${ClFormatters.friendlyDate(DateTime.fromMillisecondsSinceEpoch(nextClass.timestamp * 1000)).toUpperCase()} ${_extractStartTime(nextClass.timeBlock)}',
                       title: _ClassListCard.cleanActivityDisplayTitle(
                         nextClass.title,
                       ),
@@ -165,16 +171,46 @@ class HomeView extends ConsumerWidget {
                           ClFormatters.professorName(nextClass.profesorName),
                       ].join(' · '),
                       actions: [
+                        if (nextClass.isClinic &&
+                            nextClass.qrToken != null &&
+                            nextClass.qrToken!.isNotEmpty)
+                          ClHeroButton(
+                            label: 'Pase QR',
+                            isPrimary: true,
+                            onPressed: () => showClinicQrPassSheet(
+                              context: context,
+                              clinicName:
+                                  _ClassListCard.cleanActivityDisplayTitle(
+                                nextClass.title,
+                              ),
+                              cycleNumber: nextClass.cycleNumber ?? 1,
+                              qrToken: nextClass.qrToken!,
+                              studentName:
+                                  ClFormatters.memberName(nextClass.personName),
+                              scheduleSummary: nextClass.timeRange ??
+                                  _extractStartTime(nextClass.timeBlock),
+                              locationSummary: ClFormatters.location(
+                                nextClass.subtitle.replaceAll(' - ', ', '),
+                              ),
+                              periodLabel: nextClass.periodLabel,
+                              attendancesCount: nextClass.attendancesCount,
+                            ),
+                          ),
                         ClHeroButton(
                           label: 'Ver detalle',
-                          isPrimary: true,
+                          isPrimary: !(nextClass.isClinic &&
+                              nextClass.qrToken != null &&
+                              nextClass.qrToken!.isNotEmpty),
                           onPressed: () => _openClassDetail(context, nextClass),
                         ),
-                        ClHeroButton(
-                          label: 'Mis clases',
-                          isPrimary: false,
-                          onPressed: () => _openMisClases(context),
-                        ),
+                        if (!(nextClass.isClinic &&
+                            nextClass.qrToken != null &&
+                            nextClass.qrToken!.isNotEmpty))
+                          ClHeroButton(
+                            label: 'Mis clases',
+                            isPrimary: false,
+                            onPressed: () => _openMisClases(context),
+                          ),
                       ],
                     )
                   else
@@ -211,8 +247,8 @@ class HomeView extends ConsumerWidget {
                         padding: const EdgeInsets.only(top: ClTokens.space2),
                         child: ClMainTopBar(
                           onCarnetTap: () => _openCarnet(context, ref),
-                          onAvisosTap: () => _openAvisos(context),
-                          hasUnreadAvisos: true,
+                          onAvisosTap: () => _openAvisos(context, ref),
+                          hasUnreadAvisos: notificationsState.hasUnread,
                         ),
                       ),
                     ),
@@ -543,7 +579,7 @@ class HomeView extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'TU SEMANA',
+                  'PRÓXIMAS SESIONES',
                   style: context.clType.eyebrow.copyWith(color: cl.accent),
                 ),
                 const SizedBox(height: 2),
@@ -623,6 +659,16 @@ class HomeView extends ConsumerWidget {
             }
 
             final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+            final Map<int, FamilyAgendaItem> activeClinicPassesMap = {};
+            for (final it in items) {
+              if (it.isClinic &&
+                  it.qrToken != null &&
+                  it.qrToken!.isNotEmpty) {
+                activeClinicPassesMap.putIfAbsent(it.id, () => it);
+              }
+            }
+            final activeClinicPasses = activeClinicPassesMap.values.toList();
+
             final upcomingOnly = items
                 .where((i) => i.timestamp >= nowSec - 3600)
                 .toList();
@@ -631,15 +677,68 @@ class HomeView extends ConsumerWidget {
                     .take(3)
                     .toList();
             return Column(
-              children: previewItems.map((item) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: ClTokens.space4),
-                  child: _ClassListCard(
-                    item: item,
-                    onTap: () => _openClassDetail(context, item),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (activeClinicPasses.isNotEmpty) ...[
+                  ClCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        for (int pIdx = 0;
+                            pIdx < activeClinicPasses.length;
+                            pIdx++) ...[
+                          if (pIdx > 0)
+                            Divider(color: cs.outlineVariant, height: 1),
+                          Builder(builder: (ctx) {
+                            final p = activeClinicPasses[pIdx];
+                            final cName =
+                                _ClassListCard.cleanActivityDisplayTitle(
+                              p.title,
+                            );
+                            final pStudent =
+                                ClFormatters.memberName(p.personName);
+                            return ClListItem(
+                              icon: Icons.qr_code_2_rounded,
+                              overline:
+                                  'PASE QR DE CLÍNICA · CICLO ${p.cycleNumber ?? 1}',
+                              title: cName,
+                              subtitle: pStudent.isNotEmpty
+                                  ? '$pStudent · ${p.periodLabel ?? ""}'
+                                  : p.periodLabel,
+                              actionLabel: 'Ver QR',
+                              onTap: () => showClinicQrPassSheet(
+                                context: context,
+                                clinicName: cName,
+                                cycleNumber: p.cycleNumber ?? 1,
+                                qrToken: p.qrToken!,
+                                studentName:
+                                    pStudent.isNotEmpty ? pStudent : 'Socio',
+                                scheduleSummary: p.timeRange,
+                                locationSummary: ClFormatters.location(
+                                  p.subtitle.replaceAll(' - ', ', '),
+                                ),
+                                periodLabel: p.periodLabel,
+                                attendancesCount: p.attendancesCount,
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
                   ),
-                );
-              }).toList(),
+                  const SizedBox(height: ClTokens.space4),
+                ],
+                ...previewItems.map((item) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: ClTokens.space4),
+                    child: _ClassListCard(
+                      item: item,
+                      showSessionDate: true,
+                      onTap: () => _openClassDetail(context, item),
+                    ),
+                  );
+                }),
+              ],
             );
           },
         ),
@@ -655,16 +754,21 @@ class _ClassListCard extends StatelessWidget {
   final VoidCallback onTap;
   final bool showPersonBadge;
   final bool isCurrentUser;
+  final bool showSessionDate;
 
   const _ClassListCard({
     required this.item,
     required this.onTap,
     this.showPersonBadge = false,
     this.isCurrentUser = false,
+    this.showSessionDate = false,
   });
 
-  static String cleanActivityDisplayTitle(String rawTitle) {
-    final cleaned = rawTitle
+  static String cleanActivityDisplayTitle(
+    String rawTitle, {
+    String? profesorName,
+  }) {
+    String cleaned = rawTitle
         .replaceAll(
           RegExp(
             r'\s*[•·-]\s*(general|grupo único|grupo unico|único|unico|libre)\s*$',
@@ -673,6 +777,21 @@ class _ClassListCard extends StatelessWidget {
           '',
         )
         .trim();
+    // Si el título traía concatenado el nombre de la clase/profesor ("Pilates reformer · Katty..."),
+    // dejar únicamente el nombre de la actividad.
+    if (cleaned.contains('·')) {
+      final parts = cleaned.split('·').map((e) => e.trim()).toList();
+      if (parts.length >= 2 && parts.first.isNotEmpty) {
+        final suffixLower = parts.sublist(1).join(' ').toLowerCase();
+        final profLower = (profesorName ?? '').trim().toLowerCase();
+        if (profLower.isNotEmpty &&
+            (suffixLower == profLower ||
+                profLower.contains(suffixLower) ||
+                suffixLower.contains(profLower.split(' ').first))) {
+          cleaned = parts.first;
+        }
+      }
+    }
     return ClFormatters.activityName(cleaned);
   }
 
@@ -682,8 +801,15 @@ class _ClassListCard extends StatelessWidget {
     final cl = context.clColors;
     final tt = Theme.of(context).textTheme;
     final startTime = HomeView._extractStartTime(item.timeBlock);
-    final durationClean = ClFormatters.duration(item.durationStr);
-    final activityTitle = cleanActivityDisplayTitle(item.title);
+    final durationClean = ClFormatters.duration(
+      item.durationStr,
+      timeRange: item.timeRange,
+      compact: true,
+    );
+    final activityTitle = cleanActivityDisplayTitle(
+      item.title,
+      profesorName: item.profesorName,
+    );
     final rawSub = item.subtitle.replaceAll(' - ', ', ');
     final locationClean = ClFormatters.location(
       item.lugarSeleccionado?.isNotEmpty == true
@@ -693,9 +819,19 @@ class _ClassListCard extends StatelessWidget {
     final profClean = item.profesorName?.trim().isNotEmpty == true
         ? ClFormatters.professorName(item.profesorName)
         : null;
-    final subtitleLine = profClean != null && profClean != 'Por asignar'
+    final baseSubtitle = profClean != null && profClean != 'Por asignar'
         ? '$profClean · $locationClean'
         : locationClean;
+    final sessionDt =
+        DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
+    final datePrefix = showSessionDate
+        ? '${ClFormatters.friendlyDate(sessionDt)} · '
+        : '';
+    final subtitleLine = '$datePrefix$baseSubtitle';
+    final sessionBadgeLabel =
+        item.numSesion != null && item.totalSesionesPlan != null
+            ? 'Sesión ${item.numSesion} de ${item.totalSesionesPlan}'
+            : null;
 
     final personClean = ClFormatters.memberName(item.personName);
     final personFirst = personClean.isNotEmpty
@@ -835,9 +971,31 @@ class _ClassListCard extends StatelessWidget {
                 ),
                 if (!showPersonBadge) ...[
                   const SizedBox(height: 8),
-                  const ClStatusBadge(
-                    label: 'Inscrita',
-                    variant: ClBadgeVariant.success,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ClStatusBadge(
+                        label: item.paymentStatus == 'pending'
+                            ? 'Por pagar'
+                            : 'Inscrita',
+                        variant: item.paymentStatus == 'pending'
+                            ? ClBadgeVariant.warning
+                            : ClBadgeVariant.success,
+                      ),
+                      if (item.isClinic)
+                        ClStatusBadge(
+                          label: 'Clínica · C${item.cycleNumber ?? 1}',
+                          variant: ClBadgeVariant.brand,
+                          icon: Icons.qr_code_2_rounded,
+                        ),
+                      if (sessionBadgeLabel != null)
+                        ClStatusBadge(
+                          label: sessionBadgeLabel,
+                          variant: ClBadgeVariant.neutral,
+                        ),
+                    ],
                   ),
                 ],
               ],
@@ -994,6 +1152,45 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
     }
   }
 
+  /// Construye el rango dinámico de días para `ClDayPicker`:
+  /// - Como mínimo 14 días, pero si el socio tiene sesiones futuras (ej. paquetes de 5 o 10 clases
+  ///   a 5–12 semanas) o pasadas más allá de 14 días, extiende automáticamente el calendario
+  ///   hasta cubrir la última sesión registrada para que ninguna clase quede oculta.
+  static List<DateTime> _buildAgendaDaysRange({
+    required DateTime today,
+    required String periodSegment,
+    required List<FamilyAgendaItem> items,
+  }) {
+    if (periodSegment == 'Próximas') {
+      int spanDays = 14;
+      for (final it in items) {
+        final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+        final dOnly = DateTime(d.year, d.month, d.day);
+        final diff = dOnly.difference(today).inDays + 1;
+        if (diff > spanDays) {
+          spanDays = diff;
+        }
+      }
+      // Tope amplio de hasta 1 año (366 días) para cubrir paquetes de 30 clases o múltiples paquetes de 10 clases encadenados
+      final totalDays = spanDays.clamp(14, 366);
+      return List.generate(totalDays, (i) => today.add(Duration(days: i)));
+    } else {
+      int spanDays = 14;
+      for (final it in items) {
+        final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
+        final dOnly = DateTime(d.year, d.month, d.day);
+        final diff = today.difference(dOnly).inDays + 1;
+        if (diff > spanDays) {
+          spanDays = diff;
+        }
+      }
+      final totalDays = spanDays.clamp(14, 366);
+      return List.generate(totalDays, (i) => today.subtract(Duration(days: i)))
+          .reversed
+          .toList();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -1006,11 +1203,6 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
     final now = DateTime.now();
     final nowSec = now.millisecondsSinceEpoch ~/ 1000;
     final today = DateTime(now.year, now.month, now.day);
-    final List<DateTime> days = _periodSegment == 'Próximas'
-        ? List.generate(14, (i) => today.add(Duration(days: i)))
-        : List.generate(14, (i) => today.subtract(Duration(days: i)))
-            .reversed
-            .toList();
 
     return MainLayout(
       activeIndex: 1,
@@ -1091,6 +1283,13 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
                       .where((i) => i.timestamp < nowSec - 3600)
                       .toList();
 
+          // Extender el calendario dinámicamente hasta la última sesión programada del paquete
+          final List<DateTime> days = _buildAgendaDaysRange(
+            today: today,
+            periodSegment: _periodSegment,
+            items: periodFiltered,
+          );
+
           // Auto-seleccionar el primer día con clase al abrir por primera vez
           if (!_didInitialAutoSelectDay && periodFiltered.isNotEmpty) {
             _didInitialAutoSelectDay = true;
@@ -1113,12 +1312,35 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
             }
           }
 
-          // 3. Días con puntito indicador en el ClDayPicker
+          // 3. Días con puntito indicador en el ClDayPicker y meses distintos con clases (cuando el rango supera ~3 semanas)
           final Set<String> daysWithClass = {};
+          final List<DateTime> monthJumpTargets = [];
+          final Set<String> seenMonths = {};
           for (final it in periodFiltered) {
             final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
             daysWithClass.add(_dayKey(d));
           }
+          for (final d in days) {
+            final ym = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+            if (!seenMonths.contains(ym) && daysWithClass.contains(_dayKey(d))) {
+              seenMonths.add(ym);
+              monthJumpTargets.add(d);
+            }
+          }
+          const shortMonthNames = [
+            'Ene',
+            'Feb',
+            'Mar',
+            'Abr',
+            'May',
+            'Jun',
+            'Jul',
+            'Ago',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dic',
+          ];
 
           // 4. Filtrar estrictamente por el día seleccionado y eliminar duplicados exactos
           final Set<String> seenKeys = {};
@@ -1127,7 +1349,7 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
             final d = DateTime.fromMillisecondsSinceEpoch(it.timestamp * 1000);
             if (_sameDay(d, _selectedDay)) {
               final dedupKey =
-                  '${it.id}-${it.socioId}-${it.timestamp}-${it.title}';
+                  '${it.isClinic ? "cli" : "act"}-${it.id}-${it.socioId}-${it.timestamp}-${it.title}';
               if (seenKeys.add(dedupKey)) {
                 dayClasses.add(it);
               }
@@ -1236,6 +1458,88 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
                           ),
                           const SizedBox(height: ClTokens.space4),
                         ],
+                        // Pases QR activos de Clínicas (siempre visibles sin importar el día del calendario)
+                        Builder(builder: (ctx) {
+                          final Map<int, FamilyAgendaItem> clinicPassesMap = {};
+                          for (final it in memberFiltered) {
+                            if (it.isClinic &&
+                                it.qrToken != null &&
+                                it.qrToken!.isNotEmpty) {
+                              clinicPassesMap.putIfAbsent(it.id, () => it);
+                            }
+                          }
+                          final clinicPasses = clinicPassesMap.values.toList();
+                          if (clinicPasses.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'MIS PASES QR DE CLÍNICAS',
+                                style: context.clType.eyebrow.copyWith(
+                                  color: context.clColors.accent,
+                                ),
+                              ),
+                              const SizedBox(height: ClTokens.space2),
+                              ClCard(
+                                padding: EdgeInsets.zero,
+                                child: Column(
+                                  children: [
+                                    for (int pIdx = 0;
+                                        pIdx < clinicPasses.length;
+                                        pIdx++) ...[
+                                      if (pIdx > 0)
+                                        Divider(
+                                          color: cs.outlineVariant,
+                                          height: 1,
+                                        ),
+                                      Builder(builder: (_) {
+                                        final p = clinicPasses[pIdx];
+                                        final cName = _ClassListCard
+                                            .cleanActivityDisplayTitle(p.title);
+                                        final pStudent =
+                                            ClFormatters.memberName(
+                                                p.personName);
+                                        return ClListItem(
+                                          icon: Icons.qr_code_2_rounded,
+                                          overline:
+                                              'CICLO ${p.cycleNumber ?? 1} · ACCESO A CANCHA',
+                                          title: cName,
+                                          subtitle: _selectedMemberFilter !=
+                                                      'ME' &&
+                                                  pStudent.isNotEmpty
+                                              ? '$pStudent · ${p.periodLabel ?? ""}'
+                                              : p.periodLabel,
+                                          actionLabel: 'Ver pase QR',
+                                          onTap: () => showClinicQrPassSheet(
+                                            context: context,
+                                            clinicName: cName,
+                                            cycleNumber: p.cycleNumber ?? 1,
+                                            qrToken: p.qrToken!,
+                                            studentName: pStudent.isNotEmpty
+                                                ? pStudent
+                                                : 'Socio',
+                                            scheduleSummary: p.timeRange,
+                                            locationSummary:
+                                                ClFormatters.location(
+                                              p.subtitle
+                                                  .replaceAll(' - ', ', '),
+                                            ),
+                                            periodLabel: p.periodLabel,
+                                            attendancesCount:
+                                                p.attendancesCount,
+                                          ),
+                                        );
+                                      }),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: ClTokens.space4),
+                            ],
+                          );
+                        }),
                         // Selector segmentado ("Próximas" / "Pasadas")
                         ClSegmentedControl<String>(
                           values: const ['Próximas', 'Pasadas'],
@@ -1246,15 +1550,6 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
                               _periodSegment = val;
                               _selectedDay = today;
                             });
-                            final nextDays = val == 'Próximas'
-                                ? List.generate(
-                                    14,
-                                    (i) => today.add(Duration(days: i)),
-                                  )
-                                : List.generate(
-                                    14,
-                                    (i) => today.subtract(Duration(days: i)),
-                                  );
                             final segItems = val == 'Próximas'
                                 ? memberFiltered
                                     .where((i) => i.timestamp >= nowSec - 3600)
@@ -1262,10 +1557,74 @@ class _MisClasesScreenState extends ConsumerState<MisClasesScreen> {
                                 : memberFiltered
                                     .where((i) => i.timestamp < nowSec - 3600)
                                     .toList();
+                            final nextDays = _buildAgendaDaysRange(
+                              today: today,
+                              periodSegment: val,
+                              items: segItems,
+                            );
                             _syncSelectedDayToNearestClass(segItems, nextDays);
                           },
                         ),
                         const SizedBox(height: ClTokens.space5),
+                        if (monthJumpTargets.length > 1) ...[
+                          SizedBox(
+                            height: 32,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: monthJumpTargets.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (ctx, mIdx) {
+                                final mDate = monthJumpTargets[mIdx];
+                                final isCurrentMonth =
+                                    mDate.year == _selectedDay.year &&
+                                        mDate.month == _selectedDay.month;
+                                final mLabel = mDate.year != today.year
+                                    ? '${shortMonthNames[mDate.month - 1]} ${mDate.year}'
+                                    : shortMonthNames[mDate.month - 1];
+                                return Material(
+                                  color: isCurrentMonth
+                                      ? cs.primary
+                                      : cs.surfaceContainerLow,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                        ClTokens.radiusFull),
+                                    side: BorderSide(
+                                      color: isCurrentMonth
+                                          ? cs.primary
+                                          : cs.outlineVariant,
+                                    ),
+                                  ),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(
+                                        ClTokens.radiusFull),
+                                    onTap: () =>
+                                        setState(() => _selectedDay = mDate),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 5,
+                                      ),
+                                      child: Text(
+                                        mLabel,
+                                        style: tt.labelMedium?.copyWith(
+                                          color: isCurrentMonth
+                                              ? cs.onPrimary
+                                              : cs.onSurfaceVariant,
+                                          fontWeight: isCurrentMonth
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: ClTokens.space3),
+                        ],
                         // Selector de días (3.8)
                         ClDayPicker(
                           days: days,
@@ -1393,7 +1752,10 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
 
   Future<void> _confirmAndCancel(bool isMine) async {
     final item = widget.item;
-    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(item.title);
+    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(
+      item.title,
+      profesorName: item.profesorName,
+    );
     final startTime = HomeView._extractStartTime(item.timeBlock);
     final personFirst = ClFormatters.memberName(item.personName).split(' ').first;
     final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
@@ -1514,7 +1876,10 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
     final myId = profile?.id.toString() ?? currentMember?.id ?? '';
     final isMine = myId.isEmpty || item.socioId == myId;
 
-    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(item.title);
+    final cleanTitle = _ClassListCard.cleanActivityDisplayTitle(
+      item.title,
+      profesorName: item.profesorName,
+    );
     final eventDate = DateTime.fromMillisecondsSinceEpoch(item.timestamp * 1000);
     final dateStr = ClFormatters.friendlyDate(eventDate);
     final timeStr = item.timeRange?.isNotEmpty == true
@@ -1550,10 +1915,19 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
                               ApiEndpoints.resolveMediaUrl(item.bannerUrl)!,
                             )
                           : null,
-                      topBadge: const ClStatusBadge(
-                        label: 'Inscrita',
-                        variant: ClBadgeVariant.success,
-                      ),
+                      topBadge: item.isClinic
+                          ? ClStatusBadge(
+                              label: item.paymentStatus == 'pending'
+                                  ? 'Clínica · Por pagar'
+                                  : 'Clínica · Ciclo ${item.cycleNumber ?? 1}',
+                              variant: item.paymentStatus == 'pending'
+                                  ? ClBadgeVariant.warning
+                                  : ClBadgeVariant.success,
+                            )
+                          : const ClStatusBadge(
+                              label: 'Inscrita',
+                              variant: ClBadgeVariant.success,
+                            ),
                       title: cleanTitle,
                       subtitle: '$dateStr · $timeStr',
                     ),
@@ -1601,7 +1975,10 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
                               ClListItem(
                                 icon: Icons.schedule_rounded,
                                 overline: 'Duración',
-                                title: ClFormatters.duration(item.durationStr),
+                                title: ClFormatters.duration(
+                                  item.durationStr,
+                                  timeRange: item.timeRange,
+                                ),
                               ),
                               if (personFull.isNotEmpty) ...[
                                 Divider(color: cs.outlineVariant, height: 1),
@@ -1609,6 +1986,33 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
                                   icon: Icons.people_outline_rounded,
                                   overline: 'Para',
                                   title: personFull,
+                                ),
+                              ],
+                              if (item.planNombre != null ||
+                                  item.fechaFinPlan != null ||
+                                  (item.isClinic && item.periodLabel != null)) ...[
+                                Divider(color: cs.outlineVariant, height: 1),
+                                ClListItem(
+                                  icon: Icons.confirmation_number_outlined,
+                                  overline: item.isClinic
+                                      ? 'Ciclo y periodo'
+                                      : 'Plan y vigencia',
+                                  title: item.numSesion != null &&
+                                          item.totalSesionesPlan != null
+                                      ? '${item.planNombre ?? "Paquete"} · Sesión ${item.numSesion} de ${item.totalSesionesPlan}'
+                                      : (item.planNombre ?? 'Sesión reservada'),
+                                  subtitle: item.isClinic &&
+                                          item.periodLabel != null &&
+                                          item.periodLabel!.isNotEmpty
+                                      ? (item.attendancesCount > 0
+                                          ? '${item.periodLabel!} · ${item.attendancesCount == 1 ? "1 asistencia registrada" : "${item.attendancesCount} asistencias registradas"}'
+                                          : item.periodLabel!)
+                                      : (item.fechaFinPlan != null &&
+                                              DateTime.tryParse(
+                                                      item.fechaFinPlan!) !=
+                                                  null
+                                          ? 'Vigencia hasta el ${ClFormatters.shortDate(DateTime.parse(item.fechaFinPlan!))}'
+                                          : null),
                                 ),
                               ],
                             ],
@@ -1621,6 +2025,54 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
                           variant: ClBannerVariant.practical,
                         ),
                         const SizedBox(height: ClTokens.space5),
+                        if (item.isClinic &&
+                            item.qrToken != null &&
+                            item.qrToken!.isNotEmpty) ...[
+                          SizedBox(
+                            height: ClTokens.buttonHeight,
+                            child: FilledButton.icon(
+                              onPressed: () => showClinicQrPassSheet(
+                                context: context,
+                                clinicName: cleanTitle,
+                                cycleNumber: item.cycleNumber ?? 1,
+                                qrToken: item.qrToken!,
+                                studentName:
+                                    personFull.isNotEmpty ? personFull : 'Socio',
+                                scheduleSummary: '$dateStr · $timeStr',
+                                locationSummary: cleanLocation,
+                                periodLabel: item.periodLabel,
+                                attendancesCount: item.attendancesCount,
+                              ),
+                              icon: const Icon(Icons.qr_code_2_rounded),
+                              label: const Text('Ver pase QR de acceso'),
+                            ),
+                          ),
+                          const SizedBox(height: ClTokens.space3),
+                        ],
+                        if (!item.isMatch && item.canReschedule) ...[
+                          SizedBox(
+                            height: ClTokens.buttonHeight,
+                            child: FilledButton.icon(
+                              onPressed: () async {
+                                final changed =
+                                    await Navigator.of(context).push<bool>(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        ActivityRescheduleSessionView(
+                                      item: item,
+                                    ),
+                                  ),
+                                );
+                                if (changed == true && context.mounted) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              icon: const Icon(Icons.edit_calendar_rounded),
+                              label: const Text('Cambiar día, hora o lugar'),
+                            ),
+                          ),
+                          const SizedBox(height: ClTokens.space3),
+                        ],
                         SizedBox(
                           height: ClTokens.buttonHeight,
                           child: OutlinedButton(
@@ -1633,7 +2085,7 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
                           ),
                         ),
                         const SizedBox(height: ClTokens.space3),
-                        if (!item.isMatch) ...[
+                        if (!item.isMatch && !item.isClinic) ...[
                           Center(
                             child: TextButton(
                               onPressed: _isCancelling
@@ -1665,57 +2117,356 @@ class _ClassDetailScreenState extends ConsumerState<_ClassDetailScreen> {
 }
 
 // =============================================================================
-// 2.4 AVISOS
+// 2.4 AVISOS / NOTIFICACIONES (ESTATUS: RECIBIDO | LEÍDO)
 // =============================================================================
 
-class _AvisosScreen extends StatelessWidget {
+enum _NotificationFilter {
+  all,
+  recibido,
+  leido,
+}
+
+class _AvisosScreen extends ConsumerStatefulWidget {
   const _AvisosScreen();
+
+  @override
+  ConsumerState<_AvisosScreen> createState() => _AvisosScreenState();
+}
+
+class _AvisosScreenState extends ConsumerState<_AvisosScreen> {
+  _NotificationFilter _filter = _NotificationFilter.all;
+
+  IconData _iconForType(String tipo) {
+    switch (tipo.toLowerCase()) {
+      case 'salud':
+      case 'medico':
+        return Icons.monitor_heart_outlined;
+      case 'actividad':
+      case 'clase':
+        return Icons.calendar_today_outlined;
+      case 'pago':
+      case 'finanzas':
+        return Icons.receipt_long_outlined;
+      case 'torneo':
+        return Icons.emoji_events_outlined;
+      default:
+        return Icons.notifications_none_rounded;
+    }
+  }
+
+  String _formatTimestamp(DateTime? dt) {
+    if (dt == null) return '';
+    final dateLabel = ClFormatters.friendlyDate(dt);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$dateLabel · $hh:$mm';
+  }
+
+  Future<void> _openNotificationDetail(
+    BuildContext context,
+    SocioNotificationModel item,
+  ) async {
+    if (item.isReceivedUnread) {
+      await ref.read(socioNotificationsProvider.notifier).markAsRead(item.id);
+    }
+    if (!context.mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        final tt = Theme.of(ctx).textTheme;
+        final timeStr = _formatTimestamp(item.receivedAt ?? item.createdAt);
+
+        return ClSwipeDownDismissible(
+          child: Container(
+          padding: const EdgeInsets.fromLTRB(
+            ClTokens.space7,
+            ClTokens.space4,
+            ClTokens.space7,
+            ClTokens.space8,
+          ),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLow,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(ClTokens.radiusExtraLarge),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 32,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: cs.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: ClTokens.space6),
+                Row(
+                  children: [
+                    const ClStatusBadge(
+                      label: 'Leído',
+                      variant: ClBadgeVariant.neutral,
+                      icon: Icons.done_all_rounded,
+                    ),
+                    if (timeStr.isNotEmpty) ...[
+                      const SizedBox(width: ClTokens.space3),
+                      Expanded(
+                        child: Text(
+                          timeStr,
+                          style:
+                              tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                          textAlign: TextAlign.right,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: ClTokens.space4),
+                Text(
+                  item.titulo,
+                  style: tt.headlineSmall?.copyWith(color: cs.onSurface),
+                ),
+                const SizedBox(height: ClTokens.space3),
+                Text(
+                  item.cuerpo,
+                  style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: ClTokens.space7),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cerrar'),
+                ),
+              ],
+            ),
+          ),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final state = ref.watch(socioNotificationsProvider);
+    final notifier = ref.read(socioNotificationsProvider.notifier);
+
+    final allItems = state.notifications;
+    final filteredItems = allItems.where((n) {
+      switch (_filter) {
+        case _NotificationFilter.recibido:
+          return n.estatus == SocioNotificationStatus.recibido;
+        case _NotificationFilter.leido:
+          return n.estatus == SocioNotificationStatus.leido;
+        case _NotificationFilter.all:
+          return true;
+      }
+    }).toList();
+
+    final recibidoCount = allItems
+        .where((n) => n.estatus == SocioNotificationStatus.recibido)
+        .length;
+    final leidoCount = allItems
+        .where((n) => n.estatus == SocioNotificationStatus.leido)
+        .length;
 
     return Stack(
       children: [
         const Positioned.fill(child: ClBackdrop()),
         Scaffold(
           backgroundColor: Colors.transparent,
-          appBar: const ClDetailTopBar(title: 'Avisos'),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(
-              ClTokens.marginCompact,
-              ClTokens.space4,
-              ClTokens.marginCompact,
-              ClTokens.space8,
-            ),
-            children: [
-              Text(
-                'HOY',
-                style: context.clType.eyebrow.copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: ClTokens.space3),
-              ClCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    const ClListItem(
-                      icon: Icons.monitor_heart_outlined,
-                      title: 'Tus resultados ya están disponibles',
-                      subtitle: 'Servicio médico del club · Reciente',
-                    ),
-                    Divider(color: cs.outlineVariant, height: 1),
-                    const ClListItem(
-                      icon: Icons.calendar_today_outlined,
-                      title: 'Recordatorio de actividades',
-                      subtitle: 'Revisa tus horarios confirmados de esta semana',
-                    ),
-                  ],
+          appBar: ClDetailTopBar(
+            title: 'Notificaciones',
+            actions: [
+              if (state.hasUnread)
+                TextButton(
+                  onPressed: () => notifier.markAllAsRead(),
+                  child: Text(
+                    'Marcar leídas',
+                    style: tt.labelLarge?.copyWith(color: cs.primary),
+                  ),
                 ),
-              ),
             ],
+          ),
+          body: RefreshIndicator(
+            onRefresh: () => notifier.fetchNotifications(),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                ClTokens.marginCompact,
+                ClTokens.space4,
+                ClTokens.marginCompact,
+                ClTokens.space8,
+              ),
+              children: [
+                if (allItems.isNotEmpty) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ClFilterChip(
+                          label: 'Todas (${allItems.length})',
+                          selected: _filter == _NotificationFilter.all,
+                          onTap: () =>
+                              setState(() => _filter = _NotificationFilter.all),
+                        ),
+                        const SizedBox(width: ClTokens.space2),
+                        ClFilterChip(
+                          label: 'Recibido ($recibidoCount)',
+                          selected: _filter == _NotificationFilter.recibido,
+                          onTap: () => setState(
+                              () => _filter = _NotificationFilter.recibido),
+                        ),
+                        const SizedBox(width: ClTokens.space2),
+                        ClFilterChip(
+                          label: 'Leído ($leidoCount)',
+                          selected: _filter == _NotificationFilter.leido,
+                          onTap: () => setState(
+                              () => _filter = _NotificationFilter.leido),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: ClTokens.space5),
+                ],
+                if (state.isLoading && allItems.isEmpty)
+                  ClCard(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: ClTokens.space7,
+                      ),
+                      child: Center(
+                        child: CircularProgressIndicator(color: cs.primary),
+                      ),
+                    ),
+                  )
+                else if (filteredItems.isEmpty)
+                  ClCard(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: ClTokens.space7,
+                        horizontal: ClTokens.space4,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHigh,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.notifications_none_rounded,
+                              size: 28,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: ClTokens.space4),
+                          Text(
+                            allItems.isEmpty
+                                ? 'No tienes notificaciones'
+                                : (_filter == _NotificationFilter.recibido
+                                    ? 'Sin notificaciones pendientes por leer'
+                                    : 'Aún no hay notificaciones leídas'),
+                            textAlign: TextAlign.center,
+                            style:
+                                tt.titleMedium?.copyWith(color: cs.onSurface),
+                          ),
+                          const SizedBox(height: ClTokens.space2),
+                          Text(
+                            allItems.isEmpty
+                                ? 'Cuando recibas avisos del club aparecerán aquí con su estatus Recibido o Leído.'
+                                : 'Cambia el filtro superior para consultar el resto de tus notificaciones.',
+                            textAlign: TextAlign.center,
+                            style: tt.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  ClCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        for (int i = 0; i < filteredItems.length; i++) ...[
+                          if (i > 0)
+                            Divider(color: cs.outlineVariant, height: 1),
+                          _NotificationRowItem(
+                            item: filteredItems[i],
+                            icon: _iconForType(filteredItems[i].tipo),
+                            timeLabel: _formatTimestamp(
+                              filteredItems[i].receivedAt ??
+                                  filteredItems[i].createdAt,
+                            ),
+                            onTap: () => _openNotificationDetail(
+                              context,
+                              filteredItems[i],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _NotificationRowItem extends StatelessWidget {
+  final SocioNotificationModel item;
+  final IconData icon;
+  final String timeLabel;
+  final VoidCallback onTap;
+
+  const _NotificationRowItem({
+    required this.item,
+    required this.icon,
+    required this.timeLabel,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isUnread = item.estatus == SocioNotificationStatus.recibido;
+    final subtitleParts = <String>[
+      if (item.cuerpo.trim().isNotEmpty) item.cuerpo.trim(),
+      if (timeLabel.isNotEmpty) timeLabel,
+    ];
+
+    return ClListItem(
+      icon: icon,
+      title: item.titulo,
+      subtitle: subtitleParts.join('\n'),
+      onTap: onTap,
+      trailing: ClStatusBadge(
+        label: item.estatus.displayLabel,
+        variant: isUnread ? ClBadgeVariant.brand : ClBadgeVariant.neutral,
+        icon: isUnread ? Icons.mark_email_unread_outlined : Icons.done_all_rounded,
+      ),
     );
   }
 }

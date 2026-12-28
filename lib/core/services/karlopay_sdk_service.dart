@@ -29,11 +29,11 @@ class KarloPaySdkService {
   static const MethodChannel _channel =
       MethodChannel('mx.org.centrolibanes.arzsuite/karlopay_sdk');
 
-  // Credenciales oficiales del usuario integrador SDK asignado por KarloPay para Centro Libanés (Staging).
+  // Credenciales oficiales del usuario integrador SDK asignado por KarloPay para Centro Libanés (Producción).
   // Se mantienen únicamente en memoria durante el ciclo de pago (nunca en SharedPreferences ni logs).
-  static const String _sdkEnvironment = 'sandbox';
-  static const String _sdkEmail = 'integraciones.centrolibanes.sdk+stg@karlo.io';
-  static const String _sdkPassword = r'zbcl1%Y8b9p';
+  static const String _sdkEnvironment = 'production';
+  static const String _sdkEmail = 'integraciones.centrolibanes.sdk@karlo.io';
+  static const String _sdkPassword = r'Xn$8>K10';
 
   final Dio _backendDio;
 
@@ -425,13 +425,41 @@ class KarloPaySdkService {
       final tokenPayment = plans.first['tokenPayment'].toString();
 
       // 4. Cobrar con tarjeta guardada en el SDK (.aar Android / iOS nativo)
-      final outcomeRaw = await _invokeNativeWithRetry<dynamic>('chargeWithSavedCard', {
-        'savedCardId': savedCardId,
-        'tokenPayment': tokenPayment,
-        'cardHolder': cardHolder,
-        'securityCode': cleanCvv,
-      });
-      final outcome = Map<String, dynamic>.from(outcomeRaw as Map);
+      Map<String, dynamic> outcome;
+      try {
+        final outcomeRaw = await _invokeNativeWithRetry<dynamic>(
+          'chargeWithSavedCard',
+          {
+            'savedCardId': savedCardId,
+            'tokenPayment': tokenPayment,
+            'cardHolder': cardHolder,
+            'securityCode': cleanCvv,
+          },
+        );
+        outcome = Map<String, dynamic>.from(outcomeRaw as Map);
+      } catch (sdkErr) {
+        final errLower = sdkErr.toString().toLowerCase();
+        final isTimeoutOrNetwork = errLower.contains('timeout') ||
+            errLower.contains('socket') ||
+            (sdkErr is KarloPaySdkException &&
+                (sdkErr.code == 'NetworkError' ||
+                    sdkErr.code == 'UnknownError'));
+        if (isTimeoutOrNetwork) {
+          final recovered = await _tryReconcileAfterSdkTimeout(
+            checkoutToken: checkoutToken,
+            orderId: targetOrderId,
+          );
+          if (recovered != null) {
+            return recovered;
+          }
+          throw const KarloPaySdkException(
+            code: 'NetworkError',
+            message:
+                'KarloPay tardó demasiado en responder y no se confirmó el cargo. Revisa tu conexión e intenta nuevamente.',
+          );
+        }
+        rethrow;
+      }
       final type = outcome['type']?.toString();
 
       if (type == 'requires3DS') {
@@ -510,6 +538,38 @@ class KarloPaySdkService {
         message: _extractDioMsg(e, 'Error al procesar el cobro con tarjeta guardada.'),
       );
     }
+  }
+
+  /// Cuando el cliente Ktor/OkHttp interno del `.aar` corta a los 10 s (`Socket timeout has expired`)
+  /// pero KarloPay Staging termina de aprobar el cargo 1–8 s después en el servidor,
+  /// consulta `POST /api/checkout/reconcile-sdk` (que verifica `orders/detail` → `lastPayment.paymentId` → `payments/{id}/status`)
+  /// para conciliar la inscripción sin mostrar error ni provocar cobros duplicados.
+  Future<Map<String, dynamic>?> _tryReconcileAfterSdkTimeout({
+    required String checkoutToken,
+    int? orderId,
+  }) async {
+    const delaysMs = [1500, 2500, 3000, 3000];
+    for (final waitMs in delaysMs) {
+      await Future<void>.delayed(Duration(milliseconds: waitMs));
+      try {
+        final recResp = await _backendDio.post(
+          'checkout/reconcile-sdk',
+          data: {
+            'token': checkoutToken,
+            if (orderId != null && orderId > 0) 'orderId': orderId,
+          },
+        );
+        final recData = _decodeBackendMap(recResp.data);
+        if (recData['success'] == true) {
+          return recData['data'] is Map
+              ? Map<String, dynamic>.from(recData['data'] as Map)
+              : <String, dynamic>{'reconciled_after_timeout': true};
+        }
+      } catch (_) {
+        // Seguir reintentando mientras KarloPay termina de confirmar el cargo
+      }
+    }
+    return null;
   }
 
   void clearWalletOtpSession() {
